@@ -1422,6 +1422,9 @@ export const CHAT_PRICE_OVERRIDES: Record<string, ChatPrice> = {
   // developers.openai.com/api/docs/pricing and developers.openai.com/api/docs/models/gpt-6.2-astra, Standard rates with 30-minute
   // cache writes, and the long-context tier above 272K input tokens for the full request, checked 2026-11-21.
   'openai:gpt-6.2-astra': { input: 8, output: 40, cache_read: 0.4, cache_write: 10, long: { above_input_tokens: 272_000, input: 16, output: 60, cache_read: 0.8, cache_write: 20 } },
+  // developers.openai.com/api/docs/pricing and developers.openai.com/api/docs/models/gpt-6.3-astra, Standard rates with 30-minute
+  // cache writes, and the long-context tier above 272K input tokens for the full request, checked 2026-12-11.
+  'openai:gpt-6.3-astra': { input: 8, output: 40, cache_read: 0.4, cache_write: 10, long: { above_input_tokens: 272_000, input: 16, output: 60, cache_read: 0.8, cache_write: 20 } },
   // docs.x.ai/developers/pricing (checked 2026-11-15), global endpoint: once a prompt reaches 200,000 tokens every token in
   // the request bills at the long-context rates, so the tier starts above 199,999. Reasoning tokens bill as output.
   'xai:grok-4.7': { input: 2, output: 6, cache_read: 0.5, long: { above_input_tokens: 199_999, input: 4, output: 12, cache_read: 1 } },

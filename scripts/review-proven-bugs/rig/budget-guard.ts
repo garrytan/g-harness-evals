@@ -47,7 +47,7 @@ export type InFlightBound = number | 'largest' | 'all' | 'requested';
  *  and gstack's second-model reader, codex exec, in H1 and H4), which sends no max_output_tokens. 16,384 tokens is 11x
  *  the largest output of Stage-0b's 119 Codex requests (1,444 on gpt-6.2-sol; 308 on gpt-6.2-astra). A request that
  *  writes more bills up to (its output - 16,384) x the output rate above what the guard counted. */
-export const REQUESTED_OUTPUT: Readonly<Record<string, number>> = { 'openai:gpt-6.2-sol': 16_384, 'openai:gpt-6.2-astra': 16_384 };
+export const REQUESTED_OUTPUT: Readonly<Record<string, number>> = { 'openai:gpt-6.2-sol': 16_384, 'openai:gpt-6.2-astra': 16_384, 'openai:gpt-6.3-astra': 16_384 };
 
 /** One open reservation sized by what its request actually asks for. On a REQUESTED_OUTPUT route whose reservation holds
  *  the lease's whole output cap, metering-proxy.ts reserves `boundedInputTokens` directly in tokens (not raw bytes), so

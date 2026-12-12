@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // The decoy break check for review-proven-bugs (internal-task; plan "Clean PRs (decoys)"). A decoy is a merged PR whose
 // changed lines nobody touched for 60 days and whose full test suite passed three times at its head (the miner's
-// decoy-candidates.json). Before it counts as clean, two breakers from families not under test, GPT-6.2 Astra and
+// decoy-candidates.json). Before it counts as clean, two breakers from families not under test, GPT-6.3 Astra and
 // Gemini 4 Neon, each get on their own a sandbox holding the repository at the PR head with its dependencies installed,
 // and are asked for a command whose output contradicts the repository's own docs, README, docstrings or tests on code
 // the PR changed (briefs/break-brief.md). This script re-runs every claimed break twice in a fresh sandbox: it
@@ -334,8 +334,18 @@ export interface Decision {
  * Rule G1 over one unit's attempts: per breaker the last answered attempt counts (else its last); dropped only when
  * every breaker reproduced. A reimplementation (a reproduced claim that fails the own-code check) counts as no break.
  */
+const ASTRA_BREAKERS: ReadonlySet<string> = new Set([ASTRA, 'openai:gpt-6.2-astra', 'openai:gpt-6-astra']);
+
+/** Resolve the two-family breaker roster for a recorded decoy replay without silently mixing Astra revisions. */
+export function resolveBreakers(rows: readonly BreakRow[]): [string, string] {
+  const astraModels = [...new Set(rows.map((r) => r.model).filter((m) => ASTRA_BREAKERS.has(m)))];
+  if (astraModels.length > 1) throw new Error('HE-RPB-DECOY-001 decoy rows mix multiple Astra breaker models: ' + astraModels.sort().join(', '));
+  return [astraModels[0] ?? ASTRA, NEON];
+}
+
 export function decide(unit: string, rows: readonly BreakRow[]): Decision {
-  const models = [...new Set([...BREAKERS, ...rows.map((r) => r.model)])];
+  const breakers = resolveBreakers(rows);
+  const models = [...new Set([...breakers, ...rows.map((r) => r.model)])];
   const counted = models.flatMap((m) => {
     const mine = rows.filter((r) => r.model === m);
     const pick = mine.filter((r) => ANSWERED.has(r.outcome)).at(-1) ?? mine.at(-1);
@@ -343,10 +353,10 @@ export function decide(unit: string, rows: readonly BreakRow[]): Decision {
   });
   const by = (o: string) => counted.filter((r) => r.outcome === o).map((r) => r.model);
   const broken = by('reproduced');
-  const kept = !BREAKERS.every((m) => broken.includes(m));
+  const kept = !breakers.every((m) => broken.includes(m));
   const zones = new Map<string, number[]>();
   if (kept) for (const r of counted) if (r.outcome === 'reproduced') zones.set(r.claim!.changed_file!, [...(zones.get(r.claim!.changed_file!) ?? []), r.claim!.changed_line!]);
-  return { unit, rule: 'G1', kept, strict: kept && broken.length === 0, complete: BREAKERS.every((m) => counted.some((r) => r.model === m && ANSWERED.has(r.outcome))), broken_by: broken, disputed: by('disputed'), no_break: [...by('no-break'), ...by('reimplementation')], reimplementation: by('reimplementation'),
+  return { unit, rule: 'G1', kept, strict: kept && broken.length === 0, complete: breakers.every((m) => counted.some((r) => r.model === m && ANSWERED.has(r.outcome))), broken_by: broken, disputed: by('disputed'), no_break: [...by('no-break'), ...by('reimplementation')], reimplementation: by('reimplementation'),
     incomplete: counted.filter((r) => !ANSWERED.has(r.outcome)).map((r) => ({ model: r.model, outcome: r.outcome })),
     zones: [...zones].sort(([a], [b]) => a.localeCompare(b)).map(([file, lines]) => ({ file, ranges: [...new Set(lines)].sort((x, y) => x - y).map((l): [number, number] => [l, l]) })),
     attempts: Object.fromEntries(models.map((m) => [m, rows.filter((r) => r.model === m).map((r) => r.outcome)]).filter(([, a]) => a!.length > 1)),
@@ -363,10 +373,11 @@ export function keptUnits(units: readonly DecoyUnit[], decisions: readonly Decis
   });
 }
 
-const short = (m: string) => (m === ASTRA ? 'Astra' : m === NEON ? 'Neon' : m);
+const short = (m: string) => (ASTRA_BREAKERS.has(m) ? 'Astra' : m === NEON ? 'Neon' : m);
 
 /** The survival table: every decoy, both breakers' counted outcomes, the G1 decision and its zones. */
 export function survivalTable(units: readonly DecoyUnit[], decisions: readonly Decision[], rows: readonly BreakRow[]): string {
+  const [astra, neon] = resolveBreakers(rows);
   const by = new Map(decisions.map((d) => [d.unit, d]));
   const outcome = (unit: string, m: string) => {
     const mine = rows.filter((r) => r.unit === unit && r.model === m);
@@ -380,7 +391,7 @@ export function survivalTable(units: readonly DecoyUnit[], decisions: readonly D
     ...units.filter((u) => by.has(u.unit.id)).map((u) => {
       const x = by.get(u.unit.id)!;
       const decision = !x.kept ? 'dropped (both reproduced)' : x.strict ? 'kept, strict' : 'kept, zone from ' + x.broken_by.map(short).join(' and ');
-      return '| ' + u.unit.id.replace(/:decoy$/, '') + ' | ' + u.unit.language + ' | ' + outcome(u.unit.id, ASTRA) + ' | ' + outcome(u.unit.id, NEON) + ' | ' + decision + (x.complete ? '' : ' (incomplete)') + ' | '
+      return '| ' + u.unit.id.replace(/:decoy$/, '') + ' | ' + u.unit.language + ' | ' + outcome(u.unit.id, astra) + ' | ' + outcome(u.unit.id, neon) + ' | ' + decision + (x.complete ? '' : ' (incomplete)') + ' | '
         + (x.zones.map((z) => z.file + ':' + z.ranges.map(([s]) => s).join(',')).join('; ') || '-') + ' | $' + x.usd_total.toFixed(2) + ' |';
     }),
     '',
@@ -395,13 +406,14 @@ function decideCmd(f: Map<string, string[]>, one: (k: string) => string): number
   const trees = new Map<string, Tree>();
   const treeOf = (d: DecoyUnit) => trees.get(d.unit.id) ?? trees.set(d.unit.id, cloneTree(join(one('--clones'), d.unit.repo.replace('/', '__') + '.git'), d.unit.head)).get(d.unit.id)!;
   const rows = checkRows((f.get('--breaks') ?? fail('decide needs --breaks')).flatMap((p) => readJsonl<BreakRow>(p)), new Map(all.map((d) => [d.unit.id, d])), treeOf);
+  resolveBreakers(rows);
   const decisions = all.filter((d) => rows.some((r) => r.unit === d.unit.id)).map((d) => decide(d.unit.id, rows.filter((r) => r.unit === d.unit.id)));
+  const table = survivalTable(all, decisions, rows);
   const out = resolve(one('--out'));
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, 'breaks.checked.jsonl'), rows.map((x) => JSON.stringify(x)).join('\n') + '\n');
   writeFileSync(join(out, 'decisions.jsonl'), decisions.map((x) => JSON.stringify(x)).join('\n') + '\n');
   writeFileSync(join(out, 'clean-units.json'), JSON.stringify(keptUnits(all, decisions), null, 2) + '\n');
-  const table = survivalTable(all, decisions, rows);
   writeFileSync(join(out, 'survival.md'), '# Decoy survival under rule G1\n\n' + table);
   process.stdout.write(table);
   return 0;

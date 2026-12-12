@@ -11,7 +11,7 @@
 // arms, rungs and setups. <out>/queue.jsonl carries only {item, request_id, skill}, in a seeded order, so whoever grades it
 // cannot tell which arm opened what; <out>/key.jsonl maps each item to the trials that opened it and stays with the
 // analysis until unblinding.
-// run: both graders (GPT-6.2 Astra and Opus 5.5, judge-check.ts grade: the request and that one SKILL.md) grade every item. An
+// run: both graders (GPT-6.3 Astra and Opus 5.5, judge-check.ts grade: the request and that one SKILL.md) grade every item. An
 // item is acceptable only when both say so; a split is not acceptable and is listed. <out>/adjudications.jsonl
 // ({item, request_id, skill, grades, acceptable, split}) is what analyze.ts --adjudications reads; an item whose grading
 // failed is left out and stays pending. --batch <dir> grades through the provider batch APIs (batch.ts), one round per run,
@@ -34,8 +34,8 @@ import { batchCli } from './batch.ts';
 export const SEED = 'harn-107-adjudicate-v1';
 export const GOLD_MIN = 100;
 export const NEAR_DUPLICATE_MIN = 50;
-const JUDGE_SOURCE = { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } as const;
-/** The two graders, the judges' own models (R116: GPT-6.2 Astra, not judge-check.ts's GPT-6 Astra, which #449 froze). */
+const JUDGE_SOURCE = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' } as const;
+/** The two graders, the judges' own models (R160: GPT-6.3 Astra, not judge-check.ts's GPT-6 Astra, which #449 froze). */
 export const GRADERS: ModelId[] = [JUDGE_SOURCE.astra, JUDGE_SOURCE.opus];
 export type QueueItem = { item: string; request_id: string; skill: string };
 export type Gold = { id: string; skill: string; good: boolean; near_duplicate: boolean; rung: number; adjudicated_by: string; reason: string };
@@ -109,14 +109,38 @@ export function goldProblems(gold: Gold[]): string[] {
   return p;
 }
 
-export function goldCheck(gold: Gold[], labels: LabelRow[]) {
+export function goldCheck(gold: Gold[], labels: LabelRow[], opts: { judgeModels?: Partial<Record<'astra' | 'opus', string>> } = {}) {
   const problems = goldProblems(gold);
-  const sources: Sources = Object.fromEntries((['astra', 'opus'] as const).map((j) => [JUDGE_SOURCE[j], new Map(labels.filter((l) => l.judges[j]).map((l) => [l.id, l.judges[j]!]))]));
+  const sourceEntries: Array<[string, Map<string, LabelRow['judges']['astra'] & object>]> = [];
+  const seenKeys = new Set<string>();
+  for (const j of ['astra', 'opus'] as const) {
+    const rows = labels.filter((l) => l.judges[j]);
+    const recorded = new Set<string>();
+    let missing = 0;
+    for (const r of rows) {
+      const m = r.judge_models?.[j]?.trim();
+      if (m) recorded.add(m);
+      else if (opts.judgeModels?.[j]?.trim()) recorded.add(opts.judgeModels[j]!.trim());
+      else missing++;
+    }
+    if (missing > 0) problems.push('labels omit judge_models.' + j + ' on ' + missing + ' row(s); re-label with label-l.ts or pass --' + j + '-model for historical unversioned labels');
+    if (recorded.size > 1) problems.push('labels mix multiple models for judge ' + j + ': ' + [...recorded].sort().join(', '));
+    if (missing > 0 || recorded.size !== 1) continue;
+    const key = [...recorded][0]!;
+    if (seenKeys.has(key)) {
+      problems.push('labels resolve both judges to the same model id: ' + key);
+      continue;
+    }
+    seenKeys.add(key);
+    sourceEntries.push([key, new Map(rows.map((l) => [l.id, l.judges[j]!]))]);
+  }
+  const sources: Sources = Object.fromEntries(sourceEntries);
   const pairs = gold.map((g) => ({ id: g.id, skill: g.skill, pool: g.near_duplicate ? 'near-duplicate' : 'other', good: g.good }));
   const scored = scoreSources(pairs, sources, {});
   const near = scoreSources(pairs.filter((g) => g.pool === 'near-duplicate'), sources, {});
-  const matched = Math.min(...Object.values(scored).map((s) => s.n_bad + s.n_good));
-  const passed = !problems.length && matched >= GOLD_MIN && Object.values(scored).every((s) => s.kappa !== null && s.kappa >= 0.6);
+  const scoredList = Object.values(scored);
+  const matched = scoredList.length === 2 ? Math.min(...scoredList.map((s) => s.n_bad + s.n_good)) : 0;
+  const passed = !problems.length && scoredList.length === 2 && matched >= GOLD_MIN && scoredList.every((s) => s.kappa !== null && s.kappa >= 0.6);
   return { schema: 'he-skills-at-scale-judge-check/1', n_gold: problems.length ? 0 : matched, n_rows: gold.length, near_duplicate: gold.filter((g) => g.near_duplicate).length,
     problems, sources: scored, sources_near_duplicate: near, passed };
 }
@@ -140,7 +164,8 @@ if (import.meta.main) {
       if (b && !b.done) process.exit(b.exit);
       console.log('ADJUDICATED items=' + s.adjudicated + ' pending=' + s.pending + ' acceptable=' + s.acceptable + ' split=' + s.split + ' usd=' + (b ? b.settled_usd : s.llm.usd));
     } else if (cmd === 'gold-check' && v('gold') && v('labels') && v('out')) {
-      const r = goldCheck(readJsonl(v('gold')!), readJsonl(v('labels')!));
+      const jm = { ...(v('astra-model') ? { astra: v('astra-model')! } : {}), ...(v('opus-model') ? { opus: v('opus-model')! } : {}) };
+      const r = goldCheck(readJsonl(v('gold')!), readJsonl(v('labels')!), Object.keys(jm).length ? { judgeModels: jm } : {});
       mkdirSync(dirname(v('out')!), { recursive: true });
       writeFileSync(v('out')!, JSON.stringify(r, null, 1) + '\n');
       console.log('GOLD_CHECK rows=' + r.n_rows + ' near_duplicate=' + r.near_duplicate + ' problems=' + r.problems.length + ' ' + Object.entries(r.sources).map(([k, s]) => k + ':kappa=' + s.kappa).join(' ') + ' passed=' + r.passed);

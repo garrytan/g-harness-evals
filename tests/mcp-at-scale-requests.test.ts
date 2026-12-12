@@ -2,7 +2,7 @@
 // the schema, set T's fixture chains served by the catalog host itself, the sealed half, the author prompts, and the
 // ambiguity-audit submitter's dry run (no network) plus its submit, collect and apply steps on a fake provider.
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -10,7 +10,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createHost } from '../scripts/mcp-at-scale/catalog-host.ts';
 import { loadCatalog, rungServers, syntheticCatalog } from '../scripts/mcp-at-scale/catalog-load.ts';
 import { taskSuccess, type Outcomes, type Trial } from '../scripts/mcp-at-scale/analysis/stats.ts';
-import { adjudicateInteractive, applyAudit, auditQueue, gbrainListing, collectStage, customId, JUDGES, NO_TOOL, planStage, submitStage, writeStage, type Lease } from '../scripts/mcp-at-scale/requests/audit.ts';
+import { adjudicateInteractive, applyAudit, auditQueue, gbrainListing, collectStage, customId, HISTORICAL_JUDGES, JUDGES, NO_TOOL, planStage, submitStage, usageUsd, worstCase, writeStage, type Lease } from '../scripts/mcp-at-scale/requests/audit.ts';
 import { authorPrompts, catalogListing, render } from '../scripts/mcp-at-scale/requests/prompts.ts';
 import { halves, sealSet } from '../scripts/mcp-at-scale/requests/seal.ts';
 import { loadLadder, schemaProblems, twinsOf, validateSet, validateT, type Item, type RItem, type TItem } from '../scripts/mcp-at-scale/requests/sets.ts';
@@ -187,8 +187,8 @@ describe('author prompts', () => {
 
 describe('ambiguity audit submitter', () => {
   const items: Item[] = [...sets.R.slice(0, 3), sets.R.find((i) => i.kind === 'none')!, sets.T[0]!];
-  test('the second labeller is GPT-6.2 Astra (R116), priced at its own row', () => {
-    expect(JUDGES.find((j) => j.name === 'astra')).toEqual({ name: 'astra', provider: 'openai', model: 'gpt-6.2-astra', price_id: 'openai:gpt-6.2-astra', max_output: 8000 });
+  test('the second labeller is GPT-6.3 Astra (R160), priced at its own row', () => {
+    expect(JUDGES.find((j) => j.name === 'astra')).toEqual({ name: 'astra', provider: 'openai', model: 'gpt-6.3-astra', price_id: 'openai:gpt-6.3-astra', max_output: 8000 });
   });
   test('the dry run writes the batch files with prompt caching and makes no network call', () => {
     const real = globalThis.fetch;
@@ -198,7 +198,7 @@ describe('ambiguity audit submitter', () => {
       const out = join(tmp, 'audit-dry');
       const m = writeStage(out, 'label', planStage({ stage: 'label', items, catalogText: catalogListing(loadCatalog(CATALOG)) }));
       expect(calls).toBe(0);
-      expect(m.batches.map((b) => [b.provider, b.model, b.requests])).toEqual([['anthropic', 'claude-opus-5-5', 5], ['openai', 'gpt-6.2-astra', 5]]);
+      expect(m.batches.map((b) => [b.provider, b.model, b.requests])).toEqual([['anthropic', 'claude-opus-5-5', 5], ['openai', 'gpt-6.3-astra', 5]]);
       const ant = readFileSync(join(out, 'label', m.batches[0]!.file), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
       expect(ant[0].params.system[0].cache_control).toEqual({ type: 'ephemeral' });
       expect(ant[0].custom_id).toBe(customId('label', items[0]!.id));
@@ -273,6 +273,99 @@ describe('ambiguity audit submitter', () => {
     expect(Object.values(a.drops_by_stratum)).toEqual([1]);
     expect(applyAudit(its, labels, new Map()).status[r0.id]).toBe('pending');
     expect(NO_TOOL).toBe('(no tool)');
+  });
+
+  test('collectStage still settles an already-submitted historical gpt-6.2-astra batch while new plans submit gpt-6.3-astra', async () => {
+    const out = join(tmp, 'audit-hist-collect');
+    const stageDir = join(out, 'label');
+    mkdirSync(stageDir, { recursive: true });
+    const cid = customId('label', items[0]!.id);
+    writeFileSync(join(stageDir, 'journal.json'), JSON.stringify({
+      schema: 'he-mcp-audit-journal/1',
+      stage: 'label',
+      intents: [{
+        intent_id: 'intent-hist-1',
+        manifest_sha256: 'a'.repeat(64),
+        file: 'batches/openai-gpt-6.2-astra.jsonl',
+        file_sha256: 'b'.repeat(64),
+        provider: 'openai',
+        model: 'gpt-6.2-astra',
+        judge: 'astra',
+        reservation_id: 'res-hist-1',
+        batch_id: 'batch_hist_62',
+        request_ids: [cid],
+        state: 'submitted',
+        settled_usd: null,
+        error: null,
+      }],
+    }));
+    const settled: Array<[string, number]> = [];
+    const lease: Lease = { reserve: () => 'unused', settle: (id, a) => { settled.push([id, a?.usd ?? -1]); } };
+    const fake = async (url: string) => {
+      if (url.endsWith('/v1/batches/batch_hist_62')) return new Response(JSON.stringify({ status: 'completed', output_file_id: 'file_hist_out' }));
+      if (url.endsWith('/v1/files/file_hist_out/content')) return new Response(JSON.stringify({ custom_id: cid, response: { status_code: 200, body: { choices: [{ message: { content: JSON.stringify({ no_tool_needed: false, acceptable: [] }) } }], usage: { prompt_tokens: 1000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 500 } } } } }));
+      return new Response('no', { status: 404 });
+    };
+    const c = await collectStage({ out, stage: 'label', fetch: fake, lease });
+    expect(c).toEqual({ settled: 1, open: 0 });
+    expect(settled).toHaveLength(1);
+    expect(settled[0]![0]).toBe('res-hist-1');
+    expect(settled[0]![1]).toBeGreaterThan(0);
+
+    // Rewriting the same output dir with a new model roster (gpt-6.3-astra) is refused so an already-submitted Opus batch is never resent.
+    const replan = planStage({ stage: 'label', items, catalogText: 'catalog' });
+    expect(() => writeStage(out, 'label', replan)).toThrow(/HE-MCP-027/);
+  });
+
+  test('usageUsd and worstCase apply long-prompt (>272k) tiers and OpenAI cache_write_tokens across GPT-6.3 and historical Astra rows', () => {
+    const astra63 = JUDGES.find((j) => j.name === 'astra')!;
+    const astra60 = HISTORICAL_JUDGES.find((j) => j.model === 'gpt-6-astra')!;
+    // GPT-6 Astra long prompt: $20/M in, $75/M out, half list for batch => (300k*20 + 1k*75)/1e6 * 0.5 = 3.0375
+    expect(usageUsd(astra60, { prompt_tokens: 300_000, completion_tokens: 1_000 })?.usd).toBeCloseTo(3.0375, 6);
+    // GPT-6.3 Astra long prompt: $16/M in, $60/M out, half list => (300k*16 + 1k*60)/1e6 * 0.5 = 2.43
+    expect(usageUsd(astra63, { prompt_tokens: 300_000, completion_tokens: 1_000 })?.usd).toBeCloseTo(2.43, 6);
+    // GPT-6.3 Astra short prompt with cache_write_tokens: 100k fresh ($8) + 50k write ($10) + 50k cached ($0.40) + 1k out ($40), half list => (0.8 + 0.5 + 0.02 + 0.04) * 0.5 = 0.68
+    expect(usageUsd(astra63, { prompt_tokens: 200_000, completion_tokens: 1_000, prompt_tokens_details: { cached_tokens: 50_000, cache_write_tokens: 50_000 } })?.usd).toBeCloseTo(0.68, 6);
+    // worstCase switches to long-prompt cache_write ($20/M) + output ($60/M) above 272k
+    expect(worstCase(astra63, 280_000, [20_000])).toBeCloseTo((300_000 * 20 + astra63.max_output * 60) / 1e6, 6);
+
+    // Partial pre-upgrade submission (only Opus journaled beside a 6.2 manifest) refuses replanning with 6.3 (prevents Opus double-billing).
+    const partialDir = join(tmp, 'audit-partial-opus');
+    mkdirSync(join(partialDir, 'label'), { recursive: true });
+    writeFileSync(join(partialDir, 'label', 'manifest.json'), JSON.stringify({
+      schema: 'he-mcp-at-scale-audit/2',
+      stage: 'label',
+      batches: [
+        { provider: 'anthropic', model: 'claude-opus-5-5', judge: 'opus', file: 'batches/anthropic-claude-opus-5-5.jsonl', requests: 1, sha256: 'a'.repeat(64), worst_case_list_usd: 0.1, batch_factor: 0.5 },
+        { provider: 'openai', model: 'gpt-6.2-astra', judge: 'astra', file: 'batches/openai-gpt-6.2-astra.jsonl', requests: 1, sha256: 'b'.repeat(64), worst_case_list_usd: 0.1, batch_factor: 0.5 },
+      ],
+    }));
+    writeFileSync(join(partialDir, 'label', 'journal.json'), JSON.stringify({
+      schema: 'he-mcp-audit-journal/1',
+      stage: 'label',
+      intents: [{
+        intent_id: 'intent-opus-only',
+        manifest_sha256: 'c'.repeat(64),
+        file: 'batches/anthropic-claude-opus-5-5.jsonl',
+        file_sha256: 'a'.repeat(64),
+        provider: 'anthropic',
+        model: 'claude-opus-5-5',
+        judge: 'opus',
+        reservation_id: 'res-opus-1',
+        batch_id: 'msgbatch_opus_only',
+        request_ids: [customId('label', items[0]!.id)],
+        state: 'submitted',
+        settled_usd: null,
+        error: null,
+      }],
+    }));
+    expect(() => writeStage(partialDir, 'label', planStage({ stage: 'label', items: items.slice(0, 1), catalogText: 'catalog' }))).toThrow(/HE-MCP-027/);
+
+    // Dense 600 KB catalog estimates 150k at len/4, but boundedInputTokens crosses 272k so planStage reserves at the long-prompt tier ($20/M write + $60/M out).
+    const denseCatalog = 'x'.repeat(600_000);
+    const densePlan = planStage({ stage: 'label', items: items.slice(0, 1), catalogText: denseCatalog });
+    const denseAstra = densePlan.batches.find((b) => b.judge === 'astra')!;
+    expect(denseAstra.worst_case_list_usd).toBeGreaterThan((273_000 * 20 + astra63.max_output * 60) / 1e6);
   });
 });
 

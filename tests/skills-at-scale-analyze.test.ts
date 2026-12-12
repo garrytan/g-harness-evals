@@ -20,7 +20,8 @@ const SKILL_REQ = TARGETS.flatMap((t, i) => ['a', 'b', 'c'].map((s) => ({ id: 'l
 const NONE_REQ = Array.from({ length: 120 }, (_, i) => ({ id: 'l-n-' + String(i).padStart(3, '0'), kind: 'none' as const, target: null }));
 const REQUESTS: Request[] = [...SKILL_REQ, ...NONE_REQ];
 const label = (acc: string[]) => ({ no_skill_needed: !acc.length, acceptable: acc });
-const LABELS: LabelRow[] = [...SKILL_REQ.map((r) => ({ id: r.id, judges: { astra: label([r.target]), opus: label([r.target]) } })), ...NONE_REQ.map((r) => ({ id: r.id, judges: { astra: label([]), opus: label([]) } }))];
+const LABEL_MODELS = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' };
+const LABELS: LabelRow[] = [...SKILL_REQ.map((r) => ({ id: r.id, judge_models: LABEL_MODELS, judges: { astra: label([r.target]), opus: label([r.target]) } })), ...NONE_REQ.map((r) => ({ id: r.id, judge_models: LABEL_MODELS, judges: { astra: label([]), opus: label([]) } }))];
 const placesFor = (harness: string, notLoaded = 0): Places => ({ [harness]: Object.fromEntries(Object.keys(RUNG_SKILLS).map((r) => [r, {
   described: TARGETS.slice(0, 50), name_only: TARGETS.slice(50, 75), omitted: TARGETS.slice(75, 100 - notLoaded), not_loaded: TARGETS.slice(100 - notLoaded) }])) });
 
@@ -187,7 +188,7 @@ describe('skills-at-scale analysis', () => {
 
   test('status: final only with a passing judge check and every adjudication done; adjudicated skills join the acceptable set', () => {
     const ts = trials('claude-code', [OPUS], [1500], { wrong: (i) => i === 1 });
-    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
+    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.3-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
     const queue = [{ request_id: SKILL_REQ[1]!.id, skill: 'd351-0' }];
     const pending = analyze({ ...base, places: placesFor('claude-code'), trials: ts, judgeCheck, queue });
     expect(pending.status.final).toBe(false);
@@ -204,12 +205,28 @@ describe('skills-at-scale analysis', () => {
     expect(done.per_rung[0]!.outcomes.opened_wrong_skill.n_better).toBe(0);
     expect(done.per_rung[0]!.outcomes.opened_right_skill.n_better).toBe(1);
     expect(analyze({ ...base, places: placesFor('claude-code'), trials: ts, queue, judgeCheck: { ...judgeCheck, n_gold: 99 } }).status.final).toBe(false);
+
+    // Labels marked GPT-6.2 Astra do NOT pass against a GPT-6.3 Astra judge check.
+    const labels62 = LABELS.map((l) => ({ ...l, judge_models: { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } }));
+    const mismatch = analyze({ ...base, labels: labels62, places: placesFor('claude-code'), trials: ts, judgeCheck, queue: [], interim, flagged: [] });
+    expect(mismatch.status.final).toBe(false);
+    expect((mismatch.status.judge_check as { passed: boolean }).passed).toBe(false);
+
+    // Unversioned historical labels CANNOT pass against a GPT-6.3 Astra receipt, and DO reproduce final=true against their committed GPT-6.2 Astra receipt.
+    const unversionedLabels: LabelRow[] = LABELS.map(({ judge_models: _jm, ...rest }) => rest);
+    const unv63 = analyze({ ...base, labels: unversionedLabels, places: placesFor('claude-code'), trials: ts, judgeCheck, queue: [], interim, flagged: [] });
+    expect(unv63.status.final).toBe(false);
+    expect((unv63.status.judge_check as { passed: boolean }).passed).toBe(false);
+    const histJudgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.9343 }, 'anthropic:claude-opus-5-5': { kappa: 0.91 } } };
+    const hist = analyze({ ...base, labels: unversionedLabels, places: placesFor('claude-code'), trials: ts, judgeCheck: histJudgeCheck, queue: [], interim, flagged: [] });
+    expect(hist.status.final).toBe(true);
+    expect((hist.status.judge_check as { n_gold: number; kappa: Record<string, number | null>; passed: boolean })).toEqual({ n_gold: 100, kappa: { 'openai:gpt-6.2-astra': 0.9343, 'anthropic:claude-opus-5-5': 0.91 }, passed: true });
   }, 120000);
 
   test('flagged trials: unsettled ones block the final status; settled ones count with the readers\' verdicts and get their own line', () => {
     const ts = trials('claude-code', [OPUS], [1500], { wrong: (i) => i === 1 });
     const t = ts.find((x) => x.arm === 'resolver' && x.task === SKILL_REQ[1]!.id)!;
-    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
+    const judgeCheck = { n_gold: 100, sources: { 'openai:gpt-6.3-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } };
     const interim = interimLook({ ...base, cells: cellsOf(ts), places: placesFor('claude-code'), trials: ts });
     const flagged = [{ trial_id: t.id, cell: t.cell, arm: 'resolver', harness: 'claude-code', model: OPUS, rung: 1500, flags: ['cd-joined' as const], call_ids: ['toolu_1'], trace_paths: [], sources: [] }];
     const common = { ...base, places: placesFor('claude-code'), trials: ts, judgeCheck, queue: [], interim, flagged };
@@ -504,7 +521,7 @@ describe('known answers decide (dated change 2026-11-24, R124)', () => {
 });
 
 describe('stops, reruns and the interim record (hardening, 2026-11-28)', () => {
-  const ready = (ts: ScaleTrial[]) => ({ judgeCheck: { n_gold: 100, sources: { 'openai:gpt-6.2-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } }, queue: [], flagged: [],
+  const ready = (ts: ScaleTrial[]) => ({ judgeCheck: { n_gold: 100, sources: { 'openai:gpt-6.3-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-5': { kappa: 0.65 } } }, queue: [], flagged: [],
     interim: interimLook({ ...base, cells: cellsOf(ts), places: placesFor('claude-code'), trials: ts }) });
 
   test('a 402 logged before the recorded attempt started is from an earlier, interrupted attempt and makes no stop', () => {

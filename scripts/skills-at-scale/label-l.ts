@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Labels set L for the skills-at-scale eval (internal-task plan, "Labels"; review F2 and F3), by running
-// scripts/skill-resolver/label-set.ts with two judges, GPT-6.2 Astra and Opus 5.5, over the 1,500-skill catalog.
+// scripts/skill-resolver/label-set.ts with two judges, GPT-6.3 Astra and Opus 5.5, over the 1,500-skill catalog.
 //
 //   bun scripts/skills-at-scale/label-l.ts --catalog <1,500-skill catalog dir> --set <setl-dev.jsonl> [--set <setl-test.jsonl>]
 //       --out <dir> [--lease-usd 120] [--run-id label-l-1] [--batch <dir>]
@@ -28,8 +28,8 @@ import { label } from '../skill-resolver/label-set.ts';
 import { batchCli } from './batch.ts';
 
 export const JUDGES = ['astra', 'opus'] as const;
-/** R116: GPT-6.2 Astra, where label-set.ts keeps #449's frozen GPT-6 Astra. */
-export const JUDGE_MODELS = { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } as const;
+/** R160: GPT-6.3 Astra for new runs, where label-set.ts keeps #449's frozen GPT-6 Astra. */
+export const JUDGE_MODELS = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' } as const;
 const ROOT = resolve(import.meta.dir, '..', '..');
 type Core = { no_skill_needed: boolean; acceptable: string[]; candidates: string[] };
 type SetRow = { id: string; kind: 'skill' | 'none'; target: string | null; request: string; half: string };
@@ -53,13 +53,13 @@ export async function labelL(o: { catalog: string; sets: string[]; out: string; 
     const extra = r.kind === 'skill'
       ? { target_accepted: Object.fromEntries(JUDGES.map((j) => [j, !l.judges[j]!.no_skill_needed && l.judges[j]!.acceptable.includes(r.target!)])) }
       : { no_skill_drift: JUDGES.some((j) => l.judges[j]!.acceptable.length) ? Object.fromEntries(JUDGES.map((j) => [j, l.judges[j]!.acceptable])) : null };
-    return { id: r.id, kind: r.kind, target: r.target, half: r.half, judges, final: l.final, ...extra };
+    return { id: r.id, kind: r.kind, target: r.target, half: r.half, judge_models: { ...JUDGE_MODELS }, judges, final: l.final, ...extra };
   });
   writeFileSync(join(o.out, 'labels-l.jsonl'), out.map((r) => JSON.stringify(r)).join('\n') + '\n');
   const skill = out.filter((r) => r.kind === 'skill') as Array<{ target_accepted: Record<string, boolean> }>;
   const none = out.filter((r) => r.kind === 'none') as Array<{ id: string; no_skill_drift: Record<string, string[]> | null }>;
   const result = {
-    schema: 'he-skills-at-scale-labels/1', judges: JUDGES, labelled: out.length, unlabelled: rows.length - out.length, errors: summary.errors,
+    schema: 'he-skills-at-scale-labels/1', judges: JUDGES, judge_models: JUDGE_MODELS, labelled: out.length, unlabelled: rows.length - out.length, errors: summary.errors,
     target_not_accepted: Object.fromEntries(JUDGES.map((j) => [j, skill.filter((r) => !r.target_accepted[j]).length])),
     no_skill_drift: none.filter((r) => r.no_skill_drift).map((r) => ({ id: r.id, astra: r.no_skill_drift!.astra ?? [], opus: r.no_skill_drift!.opus ?? [] })),
     agreement: summary.agreement, llm: summary.llm,

@@ -2,6 +2,7 @@
 // sessions with chosen catch, false-alarm and gap rates per cell and arm, and the judge's rows. Every repo, file and
 // claim here is invented.
 import { seededRandom } from '../../runner/stats/paired.ts';
+import { ASTRA, OPUS } from '../../scripts/review-proven-bugs/score/llm.ts';
 import { score } from '../../scripts/review-proven-bugs/score/score.ts';
 import type { AdjudicationRow, Arm, BugUnit, CellConfig, CleanUnit, Finding, JudgeRow, SessionRecord, Suite } from '../../scripts/review-proven-bugs/score/types.ts';
 
@@ -39,7 +40,7 @@ export function synth(spec: Spec): { suite: Suite; sessions: SessionRecord[]; ju
       const add = (f: Omit<Finding, 'id'>, verdict?: JudgeRow['verdict']) => {
         const id = 'f' + (s.findings.length + 1);
         s.findings.push({ id, ...f });
-        if (verdict) judge.push({ cell: cell.id, arm, pass, unit: u.id, finding: id, judge: cell.model.startsWith('openai:') ? 'anthropic:claude-opus-5-5' : 'openai:gpt-6.2-astra', verdict });
+        if (verdict) judge.push({ cell: cell.id, arm, pass, unit: u.id, finding: id, judge: cell.model.startsWith('openai:') ? OPUS : ASTRA, verdict });
       };
       if (u.kind === 'bug') {
         const file = u.location[0]!.file;
@@ -66,6 +67,6 @@ export function synth(spec: Spec): { suite: Suite; sessions: SessionRecord[]; ju
 export function adjudicateAll(s: ReturnType<typeof synth>, reproduce: ReadonlySet<string> = new Set()): AdjudicationRow[] {
   return score(s.suite, s.sessions, null, null).clean.flatMap((r) => r.flags.map((f): AdjudicationRow => {
     const hit = reproduce.has(f.key);
-    return { cell: r.cell, arm: r.arm, pass: r.pass, unit: r.unit, finding: f.key.slice(f.key.lastIndexOf('/') + 1), adjudicator: { model: 'openai:gpt-6.2-astra', outcome: hit ? 'reproduced' : 'not-reproduced' }, confirmer: { model: 'google:gemini-4-neon', outcome: hit ? 'confirmed' : 'not-run' } };
+    return { cell: r.cell, arm: r.arm, pass: r.pass, unit: r.unit, finding: f.key.slice(f.key.lastIndexOf('/') + 1), adjudicator: { model: ASTRA, outcome: hit ? 'reproduced' : 'not-reproduced' }, confirmer: { model: 'google:gemini-4-neon', outcome: hit ? 'confirmed' : 'not-run' } };
   }));
 }

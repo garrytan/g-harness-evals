@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The ambiguity audit of the request sets (internal-task plan, decision G, and the 2026-11-19 batch-routing change): GPT-6 Astra
+// The ambiguity audit of the request sets (internal-task plan, decision G, and the 2026-11-19 batch-routing change): GPT-6.3 Astra
 // and Claude Opus 5.5 each list every tool in the 300-tool catalog that a request's text allows; a tool either lists outside
 // the author's set (or a no-tool disagreement) is queued for Gemini 4 Carbon, a third family, which rules it acceptable
 // (the item's acceptable set widens), not acceptable, or ambiguous (the item is dropped). An answer with no tool ruled
@@ -33,7 +33,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chatPrice } from '../../../runner/ledger/budget-ledger.ts';
+import { boundedInputTokens, chatPrice } from '../../../runner/ledger/budget-ledger.ts';
+import { canonicalLookup, priceOnDate } from '../../../runner/pricing/model-pricing.ts';
 import { loadCatalog } from '../catalog-load.ts';
 import { catalogListing, render, template, type GbrainTool } from './prompts.ts';
 import { itemSha, readJsonl, type Acceptable, type Item } from './sets.ts';
@@ -44,7 +45,12 @@ export interface AuditStatus { items: Record<string, string>; audited_item_sha25
 export interface ModelSpec { name: string; provider: Provider; model: string; price_id: string; max_output: number }
 export const JUDGES: ModelSpec[] = [
   { name: 'opus', provider: 'anthropic', model: 'claude-opus-5-5', price_id: 'anthropic:claude-opus-5-5', max_output: 4096 },
+  { name: 'astra', provider: 'openai', model: 'gpt-6.3-astra', price_id: 'openai:gpt-6.3-astra', max_output: 8000 },
+];
+/** Earlier Astra models accepted only when collecting/settling already-submitted batches; new submissions always use JUDGES. */
+export const HISTORICAL_JUDGES: ModelSpec[] = [
   { name: 'astra', provider: 'openai', model: 'gpt-6.2-astra', price_id: 'openai:gpt-6.2-astra', max_output: 8000 },
+  { name: 'astra', provider: 'openai', model: 'gpt-6-astra', price_id: 'openai:gpt-6-astra', max_output: 8000 },
 ];
 export const ADJUDICATOR: ModelSpec = { name: 'carbon', provider: 'gemini', model: 'gemini-4-carbon', price_id: 'google:gemini-4-carbon', max_output: 16384 };
 export const BATCH_FACTOR = 0.5;
@@ -68,12 +74,37 @@ function body(spec: ModelSpec, prefix: string, user: string): object {
 }
 const line = (spec: ModelSpec, custom_id: string, b: object) => (spec.provider === 'anthropic' ? { custom_id, params: b } : spec.provider === 'openai' ? { custom_id, method: 'POST', url: '/v1/chat/completions', body: b } : { key: custom_id, request: b });
 
-/** Worst case at list price: every input token at the dearer of input and cache write, plus the full output allowance. */
+function tierRates(priceId: string, totalInputTokens: number): { input: number; output: number; cache_read?: number; cache_write?: number } | null {
+  const row = canonicalLookup(priceId);
+  if (row) {
+    const dated = priceOnDate(row, new Date());
+    if (dated.long_prompt && totalInputTokens > dated.long_prompt.threshold_tokens) {
+      return {
+        input: dated.long_prompt.input,
+        output: dated.long_prompt.output,
+        ...(dated.long_prompt.cache_read !== null ? { cache_read: dated.long_prompt.cache_read } : {}),
+        ...(dated.long_prompt.cache_write !== null ? { cache_write: dated.long_prompt.cache_write } : {}),
+      };
+    }
+    return {
+      input: dated.input,
+      output: dated.output,
+      ...(dated.cache_read !== null ? { cache_read: dated.cache_read } : {}),
+      ...(dated.cache_write !== null ? { cache_write: dated.cache_write } : {}),
+    };
+  }
+  return chatPrice(priceId) ?? null;
+}
+
+/** Worst case at list price: every input token at the dearer of input and cache write, plus the full output allowance (using long-prompt rates when over the model's threshold). */
 export function worstCase(spec: ModelSpec, prefixTokens: number, userTokens: number[]): number {
-  const p = chatPrice(spec.price_id);
-  if (!p) throw new Error('HE-MCP-022 no price for ' + spec.price_id);
-  const inPrice = Math.max(p.input, p.cache_write ?? 0);
-  return userTokens.reduce((s, u) => s + ((prefixTokens + u) * inPrice + spec.max_output * p.output) / 1e6, 0);
+  if (!tierRates(spec.price_id, 0)) throw new Error('HE-MCP-022 no price for ' + spec.price_id);
+  return userTokens.reduce((s, u) => {
+    const totalIn = prefixTokens + u;
+    const p = tierRates(spec.price_id, totalIn)!;
+    const inPrice = Math.max(p.input, p.cache_write ?? 0);
+    return s + (totalIn * inPrice + spec.max_output * p.output) / 1e6;
+  }, 0);
 }
 
 const labelUser = (it: Item) => 'Request id ' + it.id + ':\n' + it.text;
@@ -94,16 +125,41 @@ export function planStage(o: { stage: Stage; items: Item[]; catalogText: string;
   const specs = o.stage === 'label' ? JUDGES : [ADJUDICATOR];
   const batches = specs.map((spec): BatchPlan => {
     const requests = work.map((w) => ({ custom_id: customId(o.stage, w.it.id, w.tool ?? ''), item: w.it.id, tool: w.tool }));
-    const lines = work.map((w, k) => line(spec, requests[k]!.custom_id, body(spec, prefix, w.user)));
+    const bodies = work.map((w) => body(spec, prefix, w.user));
+    const lines = bodies.map((b, k) => line(spec, requests[k]!.custom_id, b));
+    const boundedTotals = bodies.map((b, k) => boundedInputTokens({ provider: spec.provider, inputTokens: tokens(prefix) + tokens(work[k]!.user) }, b));
     return { provider: spec.provider, model: spec.model, judge: spec.name, file: spec.provider + '-' + spec.model + '.jsonl', lines, requests,
-      worst_case_list_usd: Number(worstCase(spec, tokens(prefix), work.map((w) => tokens(w.user))).toFixed(4)) };
+      worst_case_list_usd: Number(worstCase(spec, 0, boundedTotals).toFixed(4)) };
   });
   return { prefix, batches, catalog_sha256: sha(o.catalogText), prompt_sha256: sha(prompt),
     item_sha256: Object.fromEntries(o.items.map((it) => [it.id, itemSha(it)])), label_manifest_sha256: o.labelManifestSha ?? null };
 }
 
-/** Writes the batch files and the manifest. No network. */
+/** Writes the batch files and the manifest. No network. Refuses to overwrite a directory with journaled intents from another model roster. */
 export function writeStage(out: string, stage: Stage, plan: ReturnType<typeof planStage>) {
+  const existing = readJournal(out, stage).intents.filter((i) => i.state !== 'abandoned');
+  if (existing.length) {
+    const plannedByJudge = new Map(plan.batches.map((b) => [b.judge + '|' + b.provider, b.model]));
+    const intentConflicts = existing
+      .filter((i) => {
+        const nextModel = plannedByJudge.get(i.judge + '|' + i.provider);
+        return nextModel !== undefined && nextModel !== i.model;
+      })
+      .map((i) => i.judge + ':' + i.provider + ':' + i.model);
+    const manifestPath = join(out, stage, 'manifest.json');
+    const manifestConflicts = existsSync(manifestPath)
+      ? readManifest(out, stage).batches
+          .filter((b) => {
+            const nextModel = plannedByJudge.get(b.judge + '|' + b.provider);
+            return nextModel !== undefined && nextModel !== b.model;
+          })
+          .map((b) => b.judge + ':' + b.provider + ':' + b.model)
+      : [];
+    const conflicts = [...new Set([...intentConflicts, ...manifestConflicts])];
+    if (conflicts.length) {
+      throw new Error('HE-MCP-027 ' + join(out, stage) + ' already has journaled intents under another model roster (' + conflicts.join(', ') + '); collect or reconcile them first, or use a fresh --out directory');
+    }
+  }
   const dir = join(out, stage, 'batches');
   mkdirSync(dir, { recursive: true });
   const files = plan.batches.map((b) => {
@@ -223,10 +279,9 @@ export async function submitStage(o: { out: string; stage: Stage; fetch: FetchLi
   return sent;
 }
 
-/** Batch-price cost from reported usage. */
+/** Batch-price cost from reported usage, respecting long-prompt tiers and OpenAI cache writes. */
 export function usageUsd(spec: ModelSpec, usage: Record<string, any> | null): { usd: number; input_tokens: number; output_tokens: number } | null {
-  const p = chatPrice(spec.price_id);
-  if (!usage || !p) return null;
+  if (!usage) return null;
   const valid = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
   let fresh: number, write = 0, read: number, out: number;
   if (spec.provider === 'anthropic') {
@@ -236,8 +291,9 @@ export function usageUsd(spec: ModelSpec, usage: Record<string, any> | null): { 
   } else if (spec.provider === 'openai') {
     ({ completion_tokens: out } = usage);
     read = usage.prompt_tokens_details?.cached_tokens ?? 0;
-    if (!valid(usage.prompt_tokens) || !valid(read)) return null;
-    fresh = usage.prompt_tokens - read;
+    write = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+    if (!valid(usage.prompt_tokens) || !valid(read) || !valid(write)) return null;
+    fresh = usage.prompt_tokens - read - write;
   } else {
     const { promptTokenCount, candidatesTokenCount, thoughtsTokenCount, cachedContentTokenCount = 0 } = usage;
     if (!valid(promptTokenCount) || !valid(cachedContentTokenCount) || !(valid(candidatesTokenCount) || valid(thoughtsTokenCount))) return null;
@@ -247,8 +303,11 @@ export function usageUsd(spec: ModelSpec, usage: Record<string, any> | null): { 
     out = (candidatesTokenCount ?? 0) + (thoughtsTokenCount ?? 0);
   }
   if (![fresh, write, read, out].every(valid)) return null;
+  const totalIn = fresh + write + read;
+  const p = tierRates(spec.price_id, totalIn);
+  if (!p) return null;
   const usd = (fresh * p.input + write * (p.cache_write ?? p.input) + read * (p.cache_read ?? p.input) + out * p.output) / 1e6 * BATCH_FACTOR;
-  return { usd, input_tokens: fresh + write + read, output_tokens: out };
+  return { usd, input_tokens: totalIn, output_tokens: out };
 }
 
 type Answer = { custom_id: string; text: string | null; usage: Record<string, any> | null; error: string | null };
@@ -307,7 +366,7 @@ export async function collectStage(o: { out: string; stage: Stage; fetch: FetchL
   const journal = readJournal(o.out, o.stage);
   let settled = 0, open = journal.intents.filter((i) => i.reservation_id && (i.state === 'sending' || i.state === 'unknown')).length;
   for (const i of journal.intents.filter((x) => x.state === 'submitted')) {
-    const spec = [...JUDGES, ADJUDICATOR].find((s) => s.name === i.judge && s.provider === i.provider && s.model === i.model);
+    const spec = [...JUDGES, ADJUDICATOR, ...HISTORICAL_JUDGES].find((s) => s.name === i.judge && s.provider === i.provider && s.model === i.model);
     if (!spec || !i.batch_id || !i.reservation_id || !i.manifest_sha256 || !i.request_ids?.length) { open++; continue; }
     const answers = await results(o.fetch, i);
     if (!answers || !sameIds(answers.map((a) => a.custom_id), i.request_ids)) { open++; continue; }

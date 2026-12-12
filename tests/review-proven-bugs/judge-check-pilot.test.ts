@@ -102,7 +102,7 @@ test('scoring gives kappa on located findings alone beside the whole-sample kapp
 });
 
 test('a clean PR\'s material is its reproduced break, or a statement that none reproduced; packets carry it', () => {
-  const br = { unit: zoned.id, model: 'openai:gpt-6.2-astra', family: 'openai', outcome: 'reproduced', claim: { broken: true, changed_file: 'lib.go', changed_line: 20, documented: 'docs/lib.md:3: "returns the default org"', test_path: null, test_content: null, command: 'go test ./... -run TestOrg', expected_in_output: 'want 1 got 7', explanation: 'The org id is ignored.' },
+  const br = { unit: zoned.id, model: ASTRA, family: 'openai', outcome: 'reproduced', claim: { broken: true, changed_file: 'lib.go', changed_line: 20, documented: 'docs/lib.md:3: "returns the default org"', test_path: null, test_content: null, command: 'go test ./... -run TestOrg', expected_in_output: 'want 1 got 7', explanation: 'The org id is ignored.' },
     rerun: { codes: [1, 1], seen: [true, true], out: 'FAIL: want 1 got 7', reproduced: true }, turns: 3, tool_calls: 4, attempts: 1, note: '', usd: 0.2 } as BreakRow;
   const other = { ...br, model: 'google:gemini-4-neon', family: 'google', outcome: 'no-break', claim: { ...br.claim!, broken: false }, rerun: null } as BreakRow;
   const m = cleanMaterial(zoned, [br, other]);

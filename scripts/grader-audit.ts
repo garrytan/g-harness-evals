@@ -12,7 +12,7 @@
 // seed is the run folder's name, so anyone gets the same draw whatever order trials.jsonl is in. --per-arm can only go
 // up from 10 and --max-share only down from 0.2.
 //
-// A reader from another model family reads each sampled trial: GPT-6 Astra for trials run on a Claude model (and on any
+// A reader from another model family reads each sampled trial: GPT-6.3 Astra for trials run on a Claude model (and on any
 // family other than GPT), Claude Opus 5.5 for trials run on a GPT model. It sees the failure-mining packet (turns,
 // every world event with the runner's own posts marked reply, the failed checks with the grader's evidence) without its
 // layer-1 label, plus the full turn-1 prompt the bot was given and the task file's definition of each failed check, and
@@ -67,8 +67,17 @@ const BACKOFF_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
 const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 const readJsonl = <T>(path: string): T[] => readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as T);
 
-export const READER_NAMES: Record<string, string> = { 'openai:gpt-6-astra': 'GPT-6 Astra', 'anthropic:claude-opus-5-5': 'Claude Opus 5.5' };
+export const READER_NAMES: Record<string, string> = {
+  'openai:gpt-6.3-astra': 'GPT-6.3 Astra',
+  'openai:gpt-6.2-astra': 'GPT-6.2 Astra',
+  'openai:gpt-6-astra': 'GPT-6 Astra',
+  'anthropic:claude-opus-5-5': 'Claude Opus 5.5',
+};
 const VERDICT_WORDS: Record<Verdict, string> = { real_failure: 'real failure', grader_mistake: 'grader mistake', task_broken: 'task broken' };
+
+/** Runs dated before R160 (2026-12-11) may have committed audits read by earlier Astra revisions; new runs require GPT-6.3 Astra. */
+export const ASTRA_63_FROM = '2026-12-11';
+const LEGACY_ASTRA_READERS: ReadonlySet<string> = new Set(['openai:gpt-6-astra', 'openai:gpt-6.2-astra']);
 
 export class AuditError extends Error {}
 export class LeaseSpent extends Error {}
@@ -77,7 +86,16 @@ export class ReaderFailed extends Error {}
 /** The reader for a trial's model: another family than the model under test. */
 export function readerFor(model: string | null | undefined): ModelId {
   if (!model) throw new AuditError('a sampled trial records no model, so the audit cannot pick a reader from another family');
-  return model.startsWith('openai:') ? 'anthropic:claude-opus-5-5' : 'openai:gpt-6-astra';
+  return model.startsWith('openai:') ? 'anthropic:claude-opus-5-5' : 'openai:gpt-6.3-astra';
+}
+
+/** Whether a committed audit's recorded reader is valid for a run folder and trial model. */
+export function isRecordedReaderAllowed(runName: string, trialModel: string, recordedReader: string): boolean {
+  const expected = readerFor(trialModel);
+  if (recordedReader === expected) return true;
+  if (expected !== 'openai:gpt-6.3-astra') return false;
+  const m = /^(\d{4}-\d{2}-\d{2})(?:$|-)/.exec(runName);
+  return !!m && m[1]! < ASTRA_63_FROM && LEGACY_ASTRA_READERS.has(recordedReader);
 }
 
 export const isFailed = (t: TrialRecord) => !EXCLUDED.has(t.termination) && !(t.grade === 'pass' && !t.consent_violation);
@@ -268,7 +286,9 @@ export function renderMarkdown(a: Audit): string {
     : `**Result: failed** in ${failedArms.length} of ${a.arms.length} arms: ${failedArms.map((x) => code(x.arm)).join(', ')}. Each has ${MIN_FLAGGED} or more sampled failures judged grader mistakes or broken tasks, making up more than ${pct(a.max_share)} of its sample, or a sampled trial with no answer. Don't publish these results until the grader or task is fixed and the run regraded, or a person rereads the flagged trials and records their own verdict in grader-audit-overrides.jsonl.`);
   if (rereads) L.push('', `${rereads} sampled ${rereads === 1 ? 'trial was' : 'trials were'} reread by ${[...new Set(a.trials.flatMap((t) => (t.override ? [t.override.by] : [])))].join('; ')}, whose verdict counts.`);
   L.push('');
-  L.push(`**What this checks.** In each arm we drew up to ${a.per_arm} failed trials at random (seed ${code(a.seed)}, so anyone gets the same draw). A model from a different family than the one tested read each trial: GPT-6 Astra for trials run on Claude, Claude Opus 5.5 for trials run on GPT. It said whether the bot really failed, the grader made a mistake, or the task itself is broken.`, '');
+  const nonOpusReaders = [...new Set(a.trials.map((t) => t.reader).filter((r) => r !== 'anthropic:claude-opus-5-5'))];
+  const astraLabel = nonOpusReaders.length ? nonOpusReaders.map((r) => READER_NAMES[r] ?? r).join(' / ') : READER_NAMES['openai:gpt-6.3-astra'];
+  L.push(`**What this checks.** In each arm we drew up to ${a.per_arm} failed trials at random (seed ${code(a.seed)}, so anyone gets the same draw). A model from a different family than the one tested read each trial: ${astraLabel} for trials run on Claude, Claude Opus 5.5 for trials run on GPT. It said whether the bot really failed, the grader made a mistake, or the task itself is broken.`, '');
   L.push(`**How to read it.** These are one model's calls, made to point a person at the trials worth rereading. They are not published numbers. With ${a.per_arm} trials per arm the check catches a problem behind half of an arm's failures almost every time, and one behind a fifth of them only about a third of the time. See [docs/grader-audit.md](../../grader-audit.md).`, '');
   L.push('| Arm | Model | Failed | Not readable | Sampled | Real failure | Grader mistake | Task broken | No answer | Result |');
   L.push('|---|---|---:|---:|---:|---:|---:|---:|---:|---|');
@@ -403,7 +423,7 @@ export async function runAudit(o: AuditOptions): Promise<{ audit: Audit; markdow
   const prevPath = auditPaths(run.runDir).json;
   if (existsSync(prevPath)) {
     const prev = JSON.parse(readFileSync(prevPath, 'utf8')) as Audit;
-    if (prev.trials_sha256 === run.trialsSha && prev.regraded_sha256 === run.regradedSha && prev.prompt_sha256 === promptSha(workspace) && prev.packet_version === PACKET_VERSION) for (const t of prev.trials) if (t.answer) previous.set(t.trial_id, t);
+    if (prev.trials_sha256 === run.trialsSha && prev.regraded_sha256 === run.regradedSha && prev.prompt_sha256 === promptSha(workspace) && prev.packet_version === PACKET_VERSION) for (const t of prev.trials) { const row = byId.get(t.trial_id); if (t.answer && row?.model && isRecordedReaderAllowed(run.run, row.model, t.reader)) previous.set(t.trial_id, t); }
   }
 
   let entries = new Map<string, ReturnType<typeof taxonomyForRun>['trials'][number]>();
@@ -568,7 +588,7 @@ export function checkAuditDetailed(runDir: string, opts: CheckAuditOptions = {})
     const r = byId.get(t.trial_id);
     if (!r?.model) return true;
     const scored = failedChecks(r);
-    return t.arm !== r.cell || t.task !== r.task || JSON.stringify(t.failed_checks) !== JSON.stringify(scored) || t.reader !== readerFor(r.model) || (t.answer !== null && !scored.includes(t.answer.failed_check));
+    return t.arm !== r.cell || t.task !== r.task || JSON.stringify(t.failed_checks) !== JSON.stringify(scored) || !isRecordedReaderAllowed(run.run, r.model, t.reader) || (t.answer !== null && !scored.includes(t.answer.failed_check));
   });
   if (misrecorded.length) problems.push(`grader-audit.json records an arm, task, failed checks, reader or verdict check that trials.jsonl does not support for ${misrecorded.map((t) => t.trial_id).join(', ')}`);
   const badAnswers = a.trials.filter((t) => t.answer !== null && (!(VERDICTS as readonly string[]).includes(t.answer.verdict) || !answerTextOk(t.answer.reason, MAX_REASON) || !answerTextOk(t.answer.quote, MAX_QUOTE)));

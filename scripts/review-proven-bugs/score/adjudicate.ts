@@ -2,7 +2,7 @@
 // The execution check on the guard's flags for review-proven-bugs (internal-task; plan "False alarms (guard)"). Every
 // blocking finding anchored on a clean PR's changed lines (score.ts guardItems), in every arm, goes to:
 //
-// 1. the adjudicator, a model of another family than the model under test (GPT-6.2 Astra for Claude and particle-1
+// 1. the adjudicator, a model of another family than the model under test (GPT-6.3 Astra for Claude and particle-1
 //    cells, Claude Opus 5.5 for GPT cells; llm.ts crossFamilyFor), in a sandbox with the unit repository at the PR head and
 //    no network, asked to write a failing test or command (briefs/adjudicator-brief.md);
 // 2. a re-run by this script in a fresh sandbox, twice: the command must exit non-zero both times;

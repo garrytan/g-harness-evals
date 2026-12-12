@@ -209,6 +209,12 @@ export async function batchRound<R>(o: { dir: string; cacheDir: string; lease: (
 
   const groups = new Map<string, Array<[string, CompleteRequest]>>();
   for (const [id, req] of c.pending) groups.set(req.model, [...(groups.get(req.model) ?? []), [id, req]]);
+  const priorIntents = j.intents.filter((x) => x.state !== 'abandoned');
+  for (const model of groups.keys()) {
+    const provider = model.split(':')[0] as Provider;
+    const mismatch = priorIntents.find((x) => x.provider === provider && x.model !== model);
+    if (mismatch) throw new LlmError('E_BATCH_ROSTER_MISMATCH: batch journal holds ' + mismatch.model + ' for ' + provider + '; use a fresh --batch dir for ' + model);
+  }
   const submitted: Intent[] = [];
   for (const [model, reqs] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
     const provider = model.split(':')[0] as Provider;
