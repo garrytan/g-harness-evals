@@ -253,6 +253,10 @@ const prettifyHarness = (raw: string): string => {
 };
 
 const BENCHMARK_TITLES: Record<string, { title: string; short_title: string }> = {
+  'gpt-6.3-astra-scoreboard-2026-12': {
+    title: 'Coding harness comparison: 52 Terminal-Bench 2.1 tasks (GPT-6.3 Astra)',
+    short_title: 'TB 2.1 GPT-6.3 Astra',
+  },
   'gemini-neon-scoreboard-2026-12': {
     title: 'Coding harness comparison: 52 Terminal-Bench 2.1 tasks (Gemini 4 Neon)',
     short_title: 'TB 2.1 Gemini 4 Neon',
