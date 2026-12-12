@@ -1457,7 +1457,7 @@ export class MeteringProxy {
         ...(fallbackSettled ? { settlement_fallback: true as const, measured_usd: measuredUsd } : {}),
         ...(settleFailed ? { settle_failed: true as const, measured_usd: measuredUsd } : {}),
         streamed: isStream, ...knobs,
-        ...facts, ...(cost?.reported_usd !== undefined ? { openrouter_cost_usd: cost.reported_usd } : {}), ...safetyStop(response), ...finishReason(response), ...lineExtrasFor(upProv, upRoute, response, request), ...web });
+        ...facts, ...(cost?.reported_usd !== undefined ? { openrouter_cost_usd: cost.reported_usd } : {}), ...(stopSeen ? { safety_stop: stopSeen } : {}), ...finishReason(response), ...lineExtrasFor(upProv, upRoute, response, request), ...web });
     };
     // The upstream never answered, or its non-streamed body broke off: usage is unknown, so the reservation is charged.
     const failed = (message: string) => {

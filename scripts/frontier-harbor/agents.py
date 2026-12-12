@@ -1529,6 +1529,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             "container_cpus": None,
             "containers_inspected": 0,
         }
+        failed_inspect: list[str] = []
         try:
             for name in seen:
                 code, out, _ = await self._docker(
@@ -1537,6 +1538,7 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                     name, timeout=15,
                 )
                 if code != 0:
+                    failed_inspect.append(name)
                     continue
                 parts = out.strip().split()
                 record["containers_inspected"] += 1
@@ -1551,6 +1553,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                         record["container_mem_reservation_mb"] = round(int(parts[2]) / (1024 * 1024))
                     if len(parts) >= 4 and parts[3].isdigit() and int(parts[3]) > 0:
                         record["container_cpus"] = round(int(parts[3]) / 1e9, 2)
+            if failed_inspect:
+                record["inspect_error"] = f"docker inspect failed for: {', '.join(failed_inspect)}"[:300]
         except Exception as exc:
             record["inspect_error"] = str(exc)[:300]
         try:

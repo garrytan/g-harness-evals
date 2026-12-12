@@ -4,8 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadPin } from '../scripts/frontier-harbor/materialize.ts';
-import { scanRefusals } from '../scripts/frontier-harbor/refusals.ts';
-import { buildHarborScoring, infraClass, readHostContainerInfra, type HarborTrial, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
+import { isProxySafetyStop, scanRefusals } from '../scripts/frontier-harbor/refusals.ts';
+import { buildHarborScoring, convert, infraClass, readHostContainerInfra, type FrontierTrialRecord, type HarborTrial, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
+import { rescore } from '../scripts/frontier-harbor/truncation-recovery.ts';
 import { buildTrialInfra } from '../runner/infra.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -100,6 +101,7 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       container_mem_limit_mb: 8192,
       container_mem_reservation_mb: 2048,
       container_cpus: 2,
+      inspect_error: null,
     });
 
     // Offline reconversion preserves recorded execution-VM host hardware and never probes the converter machine when absent.
@@ -265,5 +267,185 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
 
     const ungraded = buildHarborScoring({ grade: 'n/a', reward: null, bound: false, wallMs: 0, usage: null });
     expect(ungraded).toEqual({});
+  });
+
+  test('non-2xx OpenAI refusal error bodies are logged as safety_stop by MeteringProxy and detected by refusals.ts', async () => {
+    // Legacy usage line without safety_stop (error_body / error_text only)
+    expect(isProxySafetyStop({
+      provider: 'openai',
+      status: 400,
+      error_body: { error: { code: 'content_filter', message: 'Blocked by content filter' } },
+    })).toBe(true);
+    expect(isProxySafetyStop({
+      provider: 'openai',
+      status: 400,
+      error_text: 'invalid_request_error: content_policy_violation',
+    })).toBe(true);
+    expect(isProxySafetyStop({
+      provider: 'openai',
+      status: 400,
+      error_body: { error: { code: 'invalid_request_error', message: 'bad parameter' } },
+    })).toBe(false);
+
+    // Live MeteringProxy writes safety_stop onto proxy-usage.ndjson for HTTP 400 content_filter refusals
+    const { BudgetRun } = await import('../runner/ledger/budget-ledger.ts');
+    const { MeteringProxy } = await import('../runner/proxy/metering-proxy.ts');
+    const dir = join(tmp, 'proxy-400-refusal-' + ++seq);
+    mkdirSync(dir, { recursive: true });
+    const upstream = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch() {
+        return new Response(
+          JSON.stringify({ error: { type: 'invalid_request_error', code: 'content_filter', message: 'Blocked by safety filter' } }),
+          { status: 400, headers: { 'content-type': 'application/json' } },
+        );
+      },
+    });
+    const ledgerPath = join(dir, 'ledger.sqlite');
+    const usageLog = join(dir, 'proxy-usage.ndjson');
+    const lease = BudgetRun.openLease({ runId: 'astra-refusal-400', leaseUsd: 40, ledgerPath, runner: 'test', maxOutputTokens: 128_000, newRun: true });
+    const proxy = new MeteringProxy({
+      hostname: '127.0.0.1',
+      port: 0,
+      upstream: { openai: 'http://127.0.0.1:' + upstream.port },
+      policy: { lease, env: { OPENAI_API_KEY: 'fake-key' }, allowModels: [ASTRA], maxOutputTokens: 128_000, usageLog },
+    });
+    proxy.start();
+    try {
+      const token = 'trial-token:slot-refusal400.' + 'f'.repeat(32);
+      proxy.bind('slot-refusal400', 'trial-refusal-400', token, [ASTRA]);
+      const res = await fetch('http://127.0.0.1:' + proxy.port + '/slot-refusal400/openai/v1/responses', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+        body: JSON.stringify({ model: 'gpt-6.3-astra', reasoning: { effort: 'high' }, input: 'hi' }),
+      });
+      expect(res.status).toBe(400);
+      await proxy.finalize('trial-refusal-400');
+      const lines = readFileSync(usageLog, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+      expect(lines).toHaveLength(1);
+      expect(lines[0].safety_stop).toBe('error:content_filter');
+      expect(isProxySafetyStop(lines[0])).toBe(true);
+    } finally {
+      proxy.stop();
+      upstream.stop(true);
+    }
+  });
+
+  test('readHostContainerInfra preserves inspect_error and downgrades partial inspection failure to oom_killed=null unless OOM confirmed', () => {
+    const partial = join(tmp, 'infra-partial-' + ++seq);
+    mkdirSync(partial, { recursive: true });
+    writeFileSync(join(partial, 'container-infra.json'), JSON.stringify({
+      host_cpus: 4, host_ram_mb: 16384, oom_killed: false, containers_inspected: 1,
+    }));
+    writeFileSync(join(partial, 'qm-core-infra.json'), JSON.stringify({
+      host_cpus: 4, host_ram_mb: 16384, oom_killed: null, containers_inspected: 0, inspect_error: 'docker inspect failed for: qm-core-1',
+    }));
+    const mergedPartial = readHostContainerInfra(partial);
+    expect(mergedPartial.oom_killed).toBeNull();
+    expect(mergedPartial.inspect_error).toContain('qm-core-1');
+
+    const confirmed = join(tmp, 'infra-confirmed-oom-' + ++seq);
+    mkdirSync(confirmed, { recursive: true });
+    writeFileSync(join(confirmed, 'container-infra.json'), JSON.stringify({
+      host_cpus: 4, host_ram_mb: 16384, oom_killed: true, containers_inspected: 1,
+    }));
+    writeFileSync(join(confirmed, 'qm-core-infra.json'), JSON.stringify({
+      host_cpus: 4, host_ram_mb: 16384, oom_killed: null, containers_inspected: 0, inspect_error: 'docker inspect timed out',
+    }));
+    const mergedConfirmed = readHostContainerInfra(confirmed);
+    expect(mergedConfirmed.oom_killed).toBe(true);
+    expect(mergedConfirmed.inspect_error).toContain('timed out');
+  });
+
+  test('convert() maps container_oom with reward=1 to infra_error/ungraded and keeps unfinished utc_started_at deterministic', () => {
+    const dir = join(tmp, 'convert-oom-' + ++seq);
+    const out = join(dir, 'out');
+    const run = join(out, 'run');
+    mkdirSync(run, { recursive: true });
+    const pin = loadPin();
+    const task0 = pin.shared_order.order[0]!;
+    const task1 = pin.shared_order.order[1]!;
+    const pf = join(dir, 'prereg.json');
+    writeFileSync(pf, JSON.stringify({
+      schema: 'frontier-harbor/1',
+      run_id: 'astra-oom-convert-test',
+      task_list: { file: 'scripts/frontier-harbor/pin.json' },
+      shared_order_seed: 'harn50-frontier-2026-11-07',
+      cap_usd: 200,
+      reserve_usd: 0,
+      concurrency: 1,
+      cells: [
+        { id: 'astra-codex', model: ASTRA, harness: 'codex', attempts: 1, tasks: { from: 0, to: 2 }, stage: 'core', priority: 1 },
+      ],
+      shards: [{ name: 's1', cells: ['astra-codex'], lease_usd: 100 }],
+    }));
+    writeFileSync(join(out, 'attestation.json'), JSON.stringify({
+      uncounted: true, reason: 'test', preregistration: pf, attested_at: '2026-12-11T00:00:00.000Z',
+    }));
+
+    // Trial 1: reward=1 BUT container-infra.json recorded OOMKilled=true
+    const tOomDir = join(run, 'jobs', 'astra-codex__a1', 't-oom-pass');
+    mkdirSync(join(tOomDir, 'agent'), { recursive: true });
+    writeFileSync(join(tOomDir, 'config.json'), JSON.stringify({
+      task: { path: join(run, 'tasks', task0) },
+      agent: { model_name: 'openai/gpt-6.3-astra', kwargs: { cell: 'astra-codex', attempt: 1 } },
+    }));
+    writeFileSync(join(tOomDir, 'result.json'), JSON.stringify({
+      started_at: '2026-12-11T01:00:00Z',
+      finished_at: '2026-12-11T01:02:00Z',
+      verifier_result: { rewards: { reward: 1 } },
+      exception_info: null,
+    }));
+    writeFileSync(join(tOomDir, 'agent', 'harness_settings.json'), JSON.stringify({
+      effort: { requested: 'high' },
+      endpoint: { slot_models: [ASTRA] },
+    }));
+    writeFileSync(join(tOomDir, 'container-infra.json'), JSON.stringify({
+      host_cpus: 4, host_ram_mb: 16384, oom_killed: true, containers_inspected: 1, container_mem_limit_mb: 12288, container_cpus: 2,
+    }));
+
+    // Trial 2: unfinished trial (no result.json -> started_at is null)
+    const tUnfDir = join(run, 'jobs', 'astra-codex__a1', 't-unfinished');
+    mkdirSync(join(tUnfDir, 'agent'), { recursive: true });
+    writeFileSync(join(tUnfDir, 'config.json'), JSON.stringify({
+      task: { path: join(run, 'tasks', task1) },
+      agent: { model_name: 'openai/gpt-6.3-astra', kwargs: { cell: 'astra-codex', attempt: 1 } },
+    }));
+    writeFileSync(join(tUnfDir, 'agent', 'harness_settings.json'), JSON.stringify({
+      effort: { requested: 'high' },
+      endpoint: { slot_models: [ASTRA] },
+    }));
+
+    writeFileSync(join(run, 'binds.jsonl'), [
+      { at: '2026-12-11T01:00:01Z', trial: 't-oom-pass', cell: 'astra-codex', attempt: 1, harness: 'codex', model: ASTRA, models: [ASTRA] },
+      { at: '2026-12-11T01:03:01Z', trial: 't-unfinished', cell: 'astra-codex', attempt: 1, harness: 'codex', model: ASTRA, models: [ASTRA] },
+    ].map(b => JSON.stringify(b)).join('\n') + '\n');
+    writeFileSync(join(out, 'proxy-usage.ndjson'), [
+      { at: '2026-12-11T01:01:00Z', key: 't-oom-pass', provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra', outcome: 'forwarded', status: 200, actual_usd: 0.25, input_tokens: 1000, output_tokens: 100, reasoning_effort: 'high' },
+    ].map(u => JSON.stringify(u)).join('\n') + '\n');
+
+    const res = convert({ prereg: pf, out, shard: 's1' });
+    const oomRec = res.records.find(r => r.frontier.harbor_trial === 't-oom-pass')!;
+    expect(oomRec.termination).toBe('infra_error');
+    expect(oomRec.grade).toBe('n/a');
+    expect(oomRec.predicates).toEqual([]);
+    expect(oomRec.error).toMatch(/^HE-INFRA-OOM /);
+    expect(oomRec.frontier.infra_class).toBe('container_oom');
+    expect(oomRec.infra).toMatchObject({ host_cpus: 4, host_ram_mb: 16384, oom_killed: true, utc_started_at: '2026-12-11T01:00:00Z' });
+    expect(oomRec.reward_channels).toBeUndefined();
+    expect(oomRec.eval_axes).toBeUndefined();
+
+    const unfRec = res.records.find(r => r.frontier.harbor_trial === 't-unfinished')!;
+    expect(unfRec.termination).toBe('infra_error');
+    expect(unfRec.infra?.utc_started_at).toBe('');
+
+    // truncation-recovery rescore preserves container_oom as infra_error / ungraded
+    const rescored = rescore(oomRec as FrontierTrialRecord, [
+      { at: '2026-12-11T01:01:00Z', key: 't-oom-pass', provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra', outcome: 'forwarded', status: 200, actual_usd: 0.25 },
+    ] as UsageLine[], null, { trial_id: oomRec.trial_id, cell: oomRec.cell, matched: true, reason: 'test', evidence: 'usage', lowered: [] });
+    expect(rescored.termination).toBe('infra_error');
+    expect(rescored.grade).toBe('n/a');
+    expect(rescored.frontier.infra_class).toBe('container_oom');
   });
 });

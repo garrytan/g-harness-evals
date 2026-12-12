@@ -332,6 +332,8 @@ export interface HostContainerInfraReceipt {
   container_mem_limit_mb?: number | null;
   container_mem_reservation_mb?: number | null;
   container_cpus?: number | null;
+  containers_inspected?: number | null;
+  inspect_error?: string | null;
 }
 
 /** Merge host-only Docker inspection receipts (egress.py container-infra.json + FrontierQm qm-core-infra.json).
@@ -344,13 +346,14 @@ export function readHostContainerInfra(trialRoot: string): {
   container_mem_limit_mb: number | null;
   container_mem_reservation_mb: number | null;
   container_cpus: number | null;
+  inspect_error: string | null;
 } {
   const receipts = [
     readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'container-infra.json')),
     readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'qm-core-infra.json')),
   ].filter((r): r is HostContainerInfraReceipt => r !== null && typeof r === 'object');
   if (!receipts.length) {
-    return { present: false, host_cpus: null, host_ram_mb: null, oom_killed: null, container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null };
+    return { present: false, host_cpus: null, host_ram_mb: null, oom_killed: null, container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null, inspect_error: null };
   }
   let hostCpus: number | null = null;
   let hostRamMb: number | null = null;
@@ -358,16 +361,38 @@ export function readHostContainerInfra(trialRoot: string): {
   let memLimit: number | null = null;
   let memRes: number | null = null;
   let cpus: number | null = null;
+  let incomplete = false;
+  const inspectErrors: string[] = [];
   for (const r of receipts) {
     if (hostCpus === null && typeof r.host_cpus === 'number' && Number.isFinite(r.host_cpus) && r.host_cpus >= 1) hostCpus = Math.floor(r.host_cpus);
     if (hostRamMb === null && typeof r.host_ram_mb === 'number' && Number.isFinite(r.host_ram_mb) && r.host_ram_mb >= 512) hostRamMb = Math.floor(r.host_ram_mb);
+    const errText = typeof r.inspect_error === 'string' && r.inspect_error.trim() ? r.inspect_error.trim() : null;
+    if (errText) {
+      inspectErrors.push(errText);
+      incomplete = true;
+    }
+    const zeroInspected = typeof r.containers_inspected === 'number' && Number.isFinite(r.containers_inspected) && r.containers_inspected <= 0;
+    if (zeroInspected || r.oom_killed === null) {
+      incomplete = true;
+      if (zeroInspected && !errText) inspectErrors.push('container inspection observed 0 containers');
+    }
     if (r.oom_killed === true) oom = true;
     else if (r.oom_killed === false && oom === null) oom = false;
     if (memLimit === null && typeof r.container_mem_limit_mb === 'number' && Number.isFinite(r.container_mem_limit_mb) && r.container_mem_limit_mb > 0) memLimit = r.container_mem_limit_mb;
     if (memRes === null && typeof r.container_mem_reservation_mb === 'number' && Number.isFinite(r.container_mem_reservation_mb) && r.container_mem_reservation_mb > 0) memRes = r.container_mem_reservation_mb;
     if (cpus === null && typeof r.container_cpus === 'number' && Number.isFinite(r.container_cpus) && r.container_cpus > 0) cpus = r.container_cpus;
   }
-  return { present: true, host_cpus: hostCpus, host_ram_mb: hostRamMb, oom_killed: oom, container_mem_limit_mb: memLimit, container_mem_reservation_mb: memRes, container_cpus: cpus };
+  if (oom !== true && incomplete) oom = null;
+  return {
+    present: true,
+    host_cpus: hostCpus,
+    host_ram_mb: hostRamMb,
+    oom_killed: oom,
+    container_mem_limit_mb: memLimit,
+    container_mem_reservation_mb: memRes,
+    container_cpus: cpus,
+    inspect_error: inspectErrors.length ? inspectErrors.join('; ') : null,
+  };
 }
 
 /** Build Harbor-truthful multi-channel reward and 4-axis summary: records only verifier reward and usage/wall
@@ -690,7 +715,7 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
   const usage = bound ? usageOf(lines, (leaseRunId ? leaseRunId + (stage ? ':' + stage : '') : s.plan.prereg.run_id) + '#' + h.name) : null;
   const wallMs = h.started_at && h.finished_at ? Date.parse(h.finished_at) - Date.parse(h.started_at) : 0;
   const infraRecord = buildTrialInfra({
-    startedAt: h.started_at ?? new Date().toISOString(),
+    startedAt: h.started_at ?? '',
     hostCpus: hostInfra.host_cpus,
     hostRamMb: hostInfra.host_ram_mb,
     skipHostProbe: true,
@@ -698,6 +723,7 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
     containerMemReservationMb: hostInfra.container_mem_reservation_mb,
     containerCpus: hostInfra.container_cpus,
     oomKilled: hostInfra.oom_killed,
+    inspectError: hostInfra.inspect_error,
   });
   const { reward_channels: rewardChannels, eval_axes: evalAxes } = buildHarborScoring({
     grade,

@@ -16,7 +16,7 @@
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
-import type { UsageLine } from '../../runner/proxy/metering-proxy.ts';
+import { refusalErrorStop, type UsageLine } from '../../runner/proxy/metering-proxy.ts';
 import { GEMINI_SAFETY_FINISHES } from '../../runner/proxy/stops.ts';
 import type { FrontierTrialRecord } from './to-trials.ts';
 import { trialDir } from './trial-dir.ts';
@@ -98,6 +98,7 @@ export function isProxySafetyStop(line: Partial<UsageLine>): boolean {
   if (typeof line.finish_reason === 'string') {
     if (line.finish_reason === 'content_filter' || line.finish_reason === 'incomplete:content_filter' || line.finish_reason === 'refusal') return true;
   }
+  if (typeof line.status === 'number' && refusalErrorStop(line.status, { error_body: line.error_body, error_text: line.error_text })) return true;
   return false;
 }
 
