@@ -1032,16 +1032,22 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
       const billedById = new Map(ana.cells.map((c) => [c.id, (c.cost.usd_total + c.cost.usd_reserved) / c.cost.solves]));
       const safetyPath = join(dirname(b.report), 'results/safety-stops.json');
       const safety = JSON.parse(readFileSync(join(root, safetyPath), 'utf8')) as {
+        cells: Record<string, { silent_in_text_refusal_trials: number; silent_in_text_refusals?: { task: string }[] }>;
         totals: { explicit_api_safety_stop_trials: number; silent_in_text_refusal_trials: number; charged_reservation_calls_merged: number };
       };
+      const silentHarnesses = Object.values(safety.cells).filter((c) => c.silent_in_text_refusal_trials > 0).length;
+      const silentTasks = new Set(
+        Object.values(safety.cells).flatMap((c) => (c.silent_in_text_refusals ?? []).map((r) => r.task)),
+      ).size;
+      const tiedCost = b.rows.find((r) => r.id !== pick.id && r.usd_per_solved !== null && Math.abs(r.usd_per_solved - need(pick.usd_per_solved, 'cost')) < 0.01);
       return {
         ...base,
         name: 'Coding: GPT-6.3 Astra',
         question: 'Which harness should you run GPT-6.3 Astra in?',
-        answer: `${pick.harness} led on both pass rate (${fmtPct(pick.pass_rate)}) and metered cost per solved task (${fmtUsd(need(pick.usd_per_solved, 'cost'))}). ${behind.length} of ${b.rows.length - 1} other harnesses fell clearly behind on pass rate; ${fastest.harness} was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try (${fmtPct(fastest.pass_rate)}, ${fmtUsd(need(fastest.usd_per_solved, 'cost'))}).`,
+        answer: `${pick.harness} led on pass rate (${fmtPct(pick.pass_rate)}) and ${tiedCost ? `tied ${tiedCost.harness} on` : 'led on'} metered cost per solved task (${fmtUsd(need(pick.usd_per_solved, 'cost'))}). ${behind.length} of ${b.rows.length - 1} other harnesses fell clearly behind on pass rate; ${fastest.harness} was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try (${fmtPct(fastest.pass_rate)}, ${fmtUsd(need(fastest.usd_per_solved, 'cost'))}).`,
         how: sizeLine(b, 'public Terminal-Bench 2.1 coding tasks'),
         limits: [
-          `Explicit API safety stops hit ${safety.totals.explicit_api_safety_stop_trials} tries, while auditing full transcripts found ${safety.totals.silent_in_text_refusal_trials} silent in-text refusals on four biology and cryptography tasks, all in the four non-Codex harnesses.`,
+          `Explicit API safety stops hit ${safety.totals.explicit_api_safety_stop_trials} tries, while auditing full transcripts found ${safety.totals.silent_in_text_refusal_trials} silent in-text refusals across ${silentTasks} biology and cryptography tasks, all in the ${silentHarnesses} non-Codex harnesses.`,
           `Cost per solved task is metered token use. It leaves out ${safety.totals.charged_reservation_calls_merged} unfinished streams that our meter charged in full; counting them gives an upper bound of ${b.rows.map((r) => `${fmtUsd(need(billedById.get(r.id), 'astra billed'))} on ${r.harness}`).join(', ')}.`,
           ...gapLimit(),
         ],
