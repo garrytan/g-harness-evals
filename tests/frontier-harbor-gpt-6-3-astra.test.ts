@@ -117,6 +117,104 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     expect(vmRun).toContain('--reservation-wait-ms 60000');
   });
 
+  test('CANONICAL_PRICING, plan.ts, and MeteringProxy reconcile GPT-6.3 Astra standard and >272k tiers to $0.000000', async () => {
+    const { CANONICAL_PRICING } = await import('../runner/pricing/model-pricing.ts');
+    const { BudgetRun } = await import('../runner/ledger/budget-ledger.ts');
+    const { MeteringProxy } = await import('../runner/proxy/metering-proxy.ts');
+    const { loadPlan } = await import('../scripts/frontier-harbor/plan.ts');
+
+    expect(CANONICAL_PRICING[ASTRA]).toMatchObject({ input: 8, output: 40, cache_read: 0.4 });
+    expect(CANONICAL_PRICING[ASTRA]!.long_prompt).toMatchObject({ threshold_tokens: 272_000, input: 16, output: 60, cache_read: 0.8 });
+
+    const mkPrereg = (harnesses: readonly string[]) => {
+      const d = join(tmp, 'astra-plan-' + ++seq);
+      mkdirSync(d, { recursive: true });
+      const pf = join(d, 'prereg.json');
+      writeFileSync(pf, JSON.stringify({
+        schema: 'frontier-harbor/1',
+        run_id: 'astra-test',
+        task_list: { file: 'scripts/frontier-harbor/pin.json' },
+        shared_order_seed: 'harn50-frontier-2026-11-07',
+        cap_usd: 300,
+        reserve_usd: 0,
+        concurrency: 2,
+        cells: harnesses.map((harness, i) => ({
+          id: 'astra-' + harness,
+          model: ASTRA,
+          harness,
+          attempts: 1,
+          tasks: { from: 0, to: 2 },
+          stage: 'core',
+          priority: i + 1,
+        })),
+        shards: [{ name: 's1', cells: harnesses.map(h => 'astra-' + h), lease_usd: 200 }],
+      }));
+      return pf;
+    };
+    const plan = loadPlan(mkPrereg(HARNESSES));
+    expect(plan.cells.map(c => c.harness)).toEqual([...HARNESSES]);
+    for (const bad of ['claude-code', 'gemini-cli', 'grok-build', 'muse-code']) {
+      expect(() => loadPlan(mkPrereg([bad]))).toThrow(/^HE-FRONTIER-012 /);
+    }
+    expect(() => loadPlan(mkPrereg(['cursor']))).toThrow(/^HE-CURSOR-001 /);
+
+    const dir = join(tmp, 'proxy-astra-' + ++seq);
+    mkdirSync(dir, { recursive: true });
+    let callNum = 0;
+    const upstream = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch() {
+        callNum++;
+        // Call 1: <=272k tier (20k total input, 10k cached, 2k output) => (10k*8 + 10k*0.4 + 2k*40)/1e6 = $0.164
+        // Call 2: >272k tier (300k total input, 100k cached, 2k output) => (200k*16 + 100k*0.8 + 2k*60)/1e6 = $3.400
+        const usage = callNum === 1
+          ? { input_tokens: 20_000, input_tokens_details: { cached_tokens: 10_000 }, output_tokens: 2_000, total_tokens: 22_000 }
+          : { input_tokens: 300_000, input_tokens_details: { cached_tokens: 100_000 }, output_tokens: 2_000, total_tokens: 302_000 };
+        return Response.json({
+          id: 'resp_' + callNum,
+          object: 'response',
+          status: 'completed',
+          model: 'gpt-6.3-astra',
+          output: [{ type: 'message', id: 'msg_' + callNum, role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'ok' }] }],
+          usage,
+        });
+      },
+    });
+    const ledgerPath = join(dir, 'ledger.sqlite');
+    const usageLog = join(dir, 'usage.ndjson');
+    const lease = BudgetRun.openLease({ runId: 'astra-test', leaseUsd: 40, ledgerPath, runner: 'test', maxOutputTokens: 128_000, newRun: true });
+    const proxy = new MeteringProxy({
+      hostname: '127.0.0.1',
+      port: 0,
+      upstream: { openai: 'http://127.0.0.1:' + upstream.port },
+      policy: { lease, env: { OPENAI_API_KEY: 'fake-key' }, allowModels: [ASTRA], maxOutputTokens: 128_000, usageLog },
+    });
+    proxy.start();
+    try {
+      const token = 'trial-token:slot-astra.' + 'e'.repeat(32);
+      proxy.bind('slot-astra', 'trial-astra-1', token, [ASTRA]);
+      for (let i = 0; i < 2; i++) {
+        const res = await fetch('http://127.0.0.1:' + proxy.port + '/slot-astra/openai/v1/responses', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
+          body: JSON.stringify({ model: 'gpt-6.3-astra', reasoning: { effort: 'high' }, input: 'hi' }),
+        });
+        expect(res.status).toBe(200);
+      }
+      await proxy.finalize('trial-astra-1');
+      const fwd = readFileSync(usageLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(l => l.outcome === 'forwarded');
+      expect(fwd.length).toBe(2);
+      expect(fwd[0].actual_usd).toBeCloseTo(0.164, 9);
+      expect(fwd[1].actual_usd).toBeCloseTo(3.400, 9);
+      const state = lease.leaseState();
+      expect(Math.abs(state.settled_usd - (fwd[0].actual_usd + fwd[1].actual_usd))).toBeLessThan(1e-9);
+    } finally {
+      proxy.stop();
+      upstream.stop(true);
+    }
+  });
+
   test('plan.ts emits cap_drop=["CAP_NET_RAW"] on QM jobs and leaves non-QM jobs unchanged', async () => {
     const { loadPlan, shardJobs } = await import('../scripts/frontier-harbor/plan.ts');
     const dir = join(tmp, 'plan-capdrop-' + ++seq);
