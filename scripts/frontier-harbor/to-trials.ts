@@ -130,7 +130,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { PredicateResult, Termination, TrialRecord, TrialUsage } from '../../runner/contracts.ts';
-import { buildPredicateReward, buildRunnerEvalAxes } from '../../runner/eval-axes.ts';
+import { round4, type EvalAxesSummary, type MultiChannelReward } from '../../runner/eval-axes.ts';
 import { buildTrialInfra } from '../../runner/infra.ts';
 import { RunnerError } from '../../runner/errors.ts';
 import { ledgerStatus } from '../../runner/ledger/budget-ledger.ts';
@@ -326,6 +326,8 @@ export function reasoningReplay(captureFile: string, cellModel: string): Reasoni
 }
 
 export interface HostContainerInfraReceipt {
+  host_cpus?: number | null;
+  host_ram_mb?: number | null;
   oom_killed?: boolean | null;
   container_mem_limit_mb?: number | null;
   container_mem_reservation_mb?: number | null;
@@ -336,6 +338,8 @@ export interface HostContainerInfraReceipt {
  *  Reads directly under the Harbor trial root via lstat/regular-file check, never agent-writable logs. */
 export function readHostContainerInfra(trialRoot: string): {
   present: boolean;
+  host_cpus: number | null;
+  host_ram_mb: number | null;
   oom_killed: boolean | null;
   container_mem_limit_mb: number | null;
   container_mem_reservation_mb: number | null;
@@ -346,20 +350,83 @@ export function readHostContainerInfra(trialRoot: string): {
     readRegularJson<HostContainerInfraReceipt>(join(trialRoot, 'qm-core-infra.json')),
   ].filter((r): r is HostContainerInfraReceipt => r !== null && typeof r === 'object');
   if (!receipts.length) {
-    return { present: false, oom_killed: null, container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null };
+    return { present: false, host_cpus: null, host_ram_mb: null, oom_killed: null, container_mem_limit_mb: null, container_mem_reservation_mb: null, container_cpus: null };
   }
+  let hostCpus: number | null = null;
+  let hostRamMb: number | null = null;
   let oom: boolean | null = null;
   let memLimit: number | null = null;
   let memRes: number | null = null;
   let cpus: number | null = null;
   for (const r of receipts) {
+    if (hostCpus === null && typeof r.host_cpus === 'number' && Number.isFinite(r.host_cpus) && r.host_cpus >= 1) hostCpus = Math.floor(r.host_cpus);
+    if (hostRamMb === null && typeof r.host_ram_mb === 'number' && Number.isFinite(r.host_ram_mb) && r.host_ram_mb >= 512) hostRamMb = Math.floor(r.host_ram_mb);
     if (r.oom_killed === true) oom = true;
     else if (r.oom_killed === false && oom === null) oom = false;
     if (memLimit === null && typeof r.container_mem_limit_mb === 'number' && Number.isFinite(r.container_mem_limit_mb) && r.container_mem_limit_mb > 0) memLimit = r.container_mem_limit_mb;
     if (memRes === null && typeof r.container_mem_reservation_mb === 'number' && Number.isFinite(r.container_mem_reservation_mb) && r.container_mem_reservation_mb > 0) memRes = r.container_mem_reservation_mb;
     if (cpus === null && typeof r.container_cpus === 'number' && Number.isFinite(r.container_cpus) && r.container_cpus > 0) cpus = r.container_cpus;
   }
-  return { present: true, oom_killed: oom, container_mem_limit_mb: memLimit, container_mem_reservation_mb: memRes, container_cpus: cpus };
+  return { present: true, host_cpus: hostCpus, host_ram_mb: hostRamMb, oom_killed: oom, container_mem_limit_mb: memLimit, container_mem_reservation_mb: memRes, container_cpus: cpus };
+}
+
+/** Build Harbor-truthful multi-channel reward and 4-axis summary: records only verifier reward and usage/wall
+ *  observations actually measured by Harbor, leaving unobserved submission, build, and hygiene checks null. */
+export function buildHarborScoring(input: {
+  grade: 'pass' | 'fail' | 'n/a';
+  reward: number | null;
+  bound: boolean;
+  wallMs: number;
+  usage: Pick<TrialUsage, 'requests' | 'input_tokens' | 'output_tokens' | 'cached_tokens' | 'usd'> | null;
+}): { reward_channels?: MultiChannelReward; eval_axes?: EvalAxesSummary } {
+  if (input.grade === 'n/a' || typeof input.reward !== 'number' || !Number.isFinite(input.reward)) {
+    return {};
+  }
+  const pass = input.grade === 'pass';
+  const score = pass ? 1 : round4(input.reward >= 1 ? 0.9999 : input.reward);
+  const reward_channels: MultiChannelReward = {
+    reward: score,
+    pass,
+    submission_exists: null,
+    build_ok: null,
+    checks_passed: pass ? 1 : 0,
+    checks_total: 1,
+    overall_score: score,
+  };
+  const eval_axes: EvalAxesSummary = {
+    outcome: {
+      pass,
+      overall_score: score,
+      checks_passed: reward_channels.checks_passed,
+      checks_total: reward_channels.checks_total,
+      submission_exists: null,
+      build_ok: null,
+    },
+    process: {
+      skill_or_tool_activated: null,
+      verify_loop_observed: null,
+      steps_completed: input.bound ? 1 : 0,
+      steps_planned: 1,
+      activations: {},
+    },
+    style_hygiene: {
+      clean: null,
+      convention_violations: 0,
+      hygiene_issues: [],
+      changed_files: null,
+    },
+    efficiency: {
+      wall_ms: Math.max(0, Math.round(input.wallMs)),
+      requests: input.usage?.requests ?? null,
+      input_tokens: input.usage?.input_tokens ?? null,
+      output_tokens: input.usage?.output_tokens ?? null,
+      cache_read_tokens: input.usage?.cached_tokens ?? null,
+      usd: input.usage?.usd ?? null,
+      regressive_flips: 0,
+      retention_rate: null,
+    },
+  };
+  return { reward_channels, eval_axes };
 }
 
 export function infraClass(h: HarborTrial, bound: boolean, lines: UsageLine[], effort: AgentLoopEfforts | null = null, gstack: GstackTrial | null = null, installFailed = false, contaminated = false,
@@ -624,19 +691,18 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
   const wallMs = h.started_at && h.finished_at ? Date.parse(h.finished_at) - Date.parse(h.started_at) : 0;
   const infraRecord = buildTrialInfra({
     startedAt: h.started_at ?? new Date().toISOString(),
+    hostCpus: hostInfra.host_cpus,
+    hostRamMb: hostInfra.host_ram_mb,
+    skipHostProbe: true,
     containerMemLimitMb: hostInfra.container_mem_limit_mb,
     containerMemReservationMb: hostInfra.container_mem_reservation_mb,
     containerCpus: hostInfra.container_cpus,
     oomKilled: hostInfra.oom_killed,
   });
-  const rawReward = buildPredicateReward({ grade, predicates });
-  const rewardChannels = grade === 'n/a' ? undefined : rawReward;
-  const evalAxes = grade === 'n/a' ? undefined : buildRunnerEvalAxes({
-    reward: rawReward,
-    consentViolation: false,
-    effects: [],
-    turnsRun: bound ? 1 : 0,
-    turnsPlanned: 1,
+  const { reward_channels: rewardChannels, eval_axes: evalAxes } = buildHarborScoring({
+    grade,
+    reward: h.reward,
+    bound,
     wallMs,
     usage,
   });

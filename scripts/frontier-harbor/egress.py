@@ -253,9 +253,31 @@ async def _communicate_bounded(proc: asyncio.subprocess.Process, timeout: float 
         raise
 
 
+def _host_ram_mb() -> int | None:
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if isinstance(pages, int) and isinstance(page_size, int) and pages > 0 and page_size > 0:
+            return round((pages * page_size) / (1024 * 1024))
+    except (AttributeError, ValueError, OSError):
+        pass
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                if kb > 0:
+                    return round(kb / 1024)
+    except Exception:
+        pass
+    return None
+
+
 async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, Any]:
     """Inspect Docker container OOMKilled status and effective memory/CPU caps before container removal."""
+    host_cpus = os.cpu_count()
     record: dict[str, Any] = {
+        "host_cpus": host_cpus if isinstance(host_cpus, int) and host_cpus >= 1 else None,
+        "host_ram_mb": _host_ram_mb(),
         "oom_killed": None,
         "container_mem_limit_mb": None,
         "container_mem_reservation_mb": None,

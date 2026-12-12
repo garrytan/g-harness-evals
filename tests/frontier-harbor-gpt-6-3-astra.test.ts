@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadPin } from '../scripts/frontier-harbor/materialize.ts';
 import { scanRefusals } from '../scripts/frontier-harbor/refusals.ts';
-import { infraClass, readHostContainerInfra, type HarborTrial, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
+import { buildHarborScoring, infraClass, readHostContainerInfra, type HarborTrial, type UsageLine } from '../scripts/frontier-harbor/to-trials.ts';
+import { buildTrialInfra } from '../runner/infra.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const HERE = join(ROOT, 'scripts/frontier-harbor');
@@ -88,16 +89,26 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
   test('to-trials.ts merges host container-infra.json + qm-core-infra.json, ignores symlinks, and enforces OOM/cap precedence', () => {
     const dir = join(tmp, 'infra-' + ++seq);
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, 'container-infra.json'), JSON.stringify({ oom_killed: false, container_mem_limit_mb: 8192, container_mem_reservation_mb: 2048, container_cpus: 2 }));
-    writeFileSync(join(dir, 'qm-core-infra.json'), JSON.stringify({ oom_killed: true, container_mem_limit_mb: 4096 }));
+    writeFileSync(join(dir, 'container-infra.json'), JSON.stringify({ host_cpus: 4, host_ram_mb: 16384, oom_killed: false, container_mem_limit_mb: 8192, container_mem_reservation_mb: 2048, container_cpus: 2 }));
+    writeFileSync(join(dir, 'qm-core-infra.json'), JSON.stringify({ host_cpus: 8, host_ram_mb: 32768, oom_killed: true, container_mem_limit_mb: 4096 }));
     const merged = readHostContainerInfra(dir);
     expect(merged).toEqual({
       present: true,
+      host_cpus: 4,
+      host_ram_mb: 16384,
       oom_killed: true,
       container_mem_limit_mb: 8192,
       container_mem_reservation_mb: 2048,
       container_cpus: 2,
     });
+
+    // Offline reconversion preserves recorded execution-VM host hardware and never probes the converter machine when absent.
+    const preserved = buildTrialInfra({ hostCpus: merged.host_cpus, hostRamMb: merged.host_ram_mb, skipHostProbe: true, oomKilled: merged.oom_killed });
+    expect(preserved.host_cpus).toBe(4);
+    expect(preserved.host_ram_mb).toBe(16384);
+    const missingHost = buildTrialInfra({ hostCpus: null, hostRamMb: null, skipHostProbe: true, oomKilled: false });
+    expect(missingHost.host_cpus).toBeNull();
+    expect(missingHost.host_ram_mb).toBeNull();
 
     const symDir = join(tmp, 'infra-sym-' + ++seq);
     mkdirSync(symDir, { recursive: true });
@@ -239,5 +250,20 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     const piJob = jobs.find(j => j.cell === 'c-pi')!;
     expect((qmJob.config.environment as any).kwargs).toEqual({ cap_drop: ['CAP_NET_RAW'] });
     expect((piJob.config.environment as any).kwargs).toBeUndefined();
+  });
+
+  test('buildHarborScoring keeps unobserved submission, build, and hygiene checks null on both pass and fail trials', () => {
+    const failed = buildHarborScoring({ grade: 'fail', reward: 0, bound: true, wallMs: 12_345, usage: { requests: 4, input_tokens: 1000, output_tokens: 200, cached_tokens: 500, usd: 0.05 } });
+    expect(failed.reward_channels).toMatchObject({ pass: false, reward: 0, overall_score: 0, checks_passed: 0, checks_total: 1, submission_exists: null, build_ok: null });
+    expect(failed.eval_axes?.outcome).toMatchObject({ pass: false, submission_exists: null, build_ok: null });
+    expect(failed.eval_axes?.style_hygiene.clean).toBeNull();
+    expect(failed.eval_axes?.process).toMatchObject({ skill_or_tool_activated: null, verify_loop_observed: null, steps_completed: 1, steps_planned: 1 });
+
+    const passed = buildHarborScoring({ grade: 'pass', reward: 1, bound: true, wallMs: 9_000, usage: null });
+    expect(passed.reward_channels).toMatchObject({ pass: true, reward: 1, overall_score: 1, checks_passed: 1, checks_total: 1, submission_exists: null, build_ok: null });
+    expect(passed.eval_axes?.style_hygiene.clean).toBeNull();
+
+    const ungraded = buildHarborScoring({ grade: 'n/a', reward: null, bound: false, wallMs: 0, usage: null });
+    expect(ungraded).toEqual({});
   });
 });

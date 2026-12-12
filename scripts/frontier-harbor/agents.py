@@ -1511,7 +1511,18 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
                 seen.append(n)
         if not seen:
             return
+        host_cpus = os.cpu_count()
+        host_ram_mb: int | None = None
+        try:
+            pages = os.sysconf("SC_PHYS_PAGES")
+            page_size = os.sysconf("SC_PAGE_SIZE")
+            if isinstance(pages, int) and isinstance(page_size, int) and pages > 0 and page_size > 0:
+                host_ram_mb = round((pages * page_size) / (1024 * 1024))
+        except (AttributeError, ValueError, OSError):
+            pass
         record: dict[str, Any] = {
+            "host_cpus": host_cpus if isinstance(host_cpus, int) and host_cpus >= 1 else None,
+            "host_ram_mb": host_ram_mb,
             "oom_killed": None,
             "container_mem_limit_mb": None,
             "container_mem_reservation_mb": None,
