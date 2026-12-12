@@ -703,8 +703,17 @@ export function shardJobs(plan: Plan, name: string, run: string, brokerUrl: stri
       quiet: true,
       retry: { max_retries: 0 },
       environment: {
-        ...(plan.source.name === TB21_SOURCE ? { import_path: ENVIRONMENTS[c.harness] ?? 'egress:BlocklistDockerEnvironment', delete: true, ...(gd?.workspace_git ? { kwargs: { workspace_git: true } } : {}) }
-          : { import_path: 'egress:SourceBlocklistDockerEnvironment', delete: true, kwargs: { task_source: plan.source.name } }),
+        ...(() => {
+          const envKwargs: Record<string, unknown> = {
+            ...(plan.source.name === TB21_SOURCE ? (gd?.workspace_git ? { workspace_git: true } : {}) : { task_source: plan.source.name }),
+            ...(c.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}),
+          };
+          return {
+            import_path: plan.source.name === TB21_SOURCE ? (ENVIRONMENTS[c.harness] ?? 'egress:BlocklistDockerEnvironment') : 'egress:SourceBlocklistDockerEnvironment',
+            delete: true,
+            ...(Object.keys(envKwargs).length ? { kwargs: envKwargs } : {}),
+          };
+        })(),
         ...(plan.prereg.environment_override?.override_cpus !== undefined ? { override_cpus: plan.prereg.environment_override.override_cpus } : {}),
         ...(plan.prereg.environment_override?.override_memory_mb !== undefined ? { override_memory_mb: plan.prereg.environment_override.override_memory_mb } : {}),
       },

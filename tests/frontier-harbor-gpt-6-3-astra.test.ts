@@ -116,4 +116,30 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     const vmRun = readFileSync(join(HERE, 'vm-run.sh'), 'utf8');
     expect(vmRun).toContain('--reservation-wait-ms 60000');
   });
+
+  test('plan.ts emits cap_drop=["CAP_NET_RAW"] on QM jobs and leaves non-QM jobs unchanged', async () => {
+    const { loadPlan, shardJobs } = await import('../scripts/frontier-harbor/plan.ts');
+    const dir = join(tmp, 'plan-capdrop-' + ++seq);
+    mkdirSync(dir, { recursive: true });
+    const pf = join(dir, 'prereg.json');
+    writeFileSync(pf, JSON.stringify({
+      schema: 'frontier-harbor/1',
+      run_id: 'test-capdrop',
+      task_list: { file: 'scripts/frontier-harbor/pin.json' },
+      shared_order_seed: 'harn50-frontier-2026-11-07',
+      cap_usd: 200,
+      reserve_usd: 0,
+      concurrency: 1,
+      cells: [
+        { id: 'c-qm', model: 'openai:gpt-6.2-sol', harness: 'qm', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 1 },
+        { id: 'c-pi', model: 'openai:gpt-6.2-sol', harness: 'pi', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 2 },
+      ],
+      shards: [{ name: 's1', cells: ['c-qm', 'c-pi'], lease_usd: 100 }],
+    }));
+    const jobs = shardJobs(loadPlan(pf), 's1', join(dir, 'run'), 'http://127.0.0.1:8791');
+    const qmJob = jobs.find(j => j.cell === 'c-qm')!;
+    const piJob = jobs.find(j => j.cell === 'c-pi')!;
+    expect((qmJob.config.environment as any).kwargs).toEqual({ cap_drop: ['CAP_NET_RAW'] });
+    expect((piJob.config.environment as any).kwargs).toBeUndefined();
+  });
 });
