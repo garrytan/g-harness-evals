@@ -372,9 +372,15 @@ export function readHostContainerInfra(trialRoot: string, opts: { requireQmCore?
   let cpus: number | null = null;
   let incomplete = false;
   const inspectErrors: string[] = [];
-  if (opts.requireQmCore && !(qmReceipt && typeof qmReceipt === 'object')) {
-    incomplete = true;
-    inspectErrors.push('qm-core-infra.json missing');
+  if (opts.requireQmCore) {
+    if (!(mainReceipt && typeof mainReceipt === 'object')) {
+      incomplete = true;
+      inspectErrors.push('container-infra.json missing');
+    }
+    if (!(qmReceipt && typeof qmReceipt === 'object')) {
+      incomplete = true;
+      inspectErrors.push('qm-core-infra.json missing');
+    }
   }
   for (const r of receipts) {
     if (hostCpus === null && typeof r.host_cpus === 'number' && Number.isFinite(r.host_cpus) && r.host_cpus >= 1) hostCpus = Math.floor(r.host_cpus);
@@ -484,11 +490,11 @@ export function infraClass(h: HarborTrial, bound: boolean, lines: UsageLine[], e
   if (gstack?.exposure === 'mismatch') return 'gstack_exposure_mismatch';
   if (h.verifier_unavailable) return 'verifier_unavailable';
   if (h.exception === 'AgentTimeoutError') return 'agent_timeout';
-  if (lines.some((l) => l.status === 429)) return 'rate_limited';
-  if (!bound) return 'setup_failed';
   const cellLines = delivery.cellModel
     ? lines.filter((l) => !l.provider || !l.model || `${l.provider}:${l.model}` === delivery.cellModel)
     : lines;
+  if (cellLines.some((l) => l.status === 429)) return 'rate_limited';
+  if (!bound) return 'setup_failed';
   if (!cellLines.some((l) => l.outcome === 'forwarded' && ((l.status ?? 0) < 400 || isProxySafetyStop(l)))) return 'no_model_response';
   return null;
 }

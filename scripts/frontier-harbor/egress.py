@@ -253,6 +253,11 @@ async def _communicate_bounded(proc: asyncio.subprocess.Process, timeout: float 
         raise
 
 
+def _host_cpus() -> int | None:
+    cpus = os.cpu_count()
+    return cpus if isinstance(cpus, int) and cpus >= 1 else None
+
+
 def _host_ram_mb() -> int | None:
     try:
         pages = os.sysconf("SC_PHYS_PAGES")
@@ -274,9 +279,8 @@ def _host_ram_mb() -> int | None:
 
 async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, Any]:
     """Inspect Docker container OOMKilled status and effective memory/CPU caps before container removal."""
-    host_cpus = os.cpu_count()
     record: dict[str, Any] = {
-        "host_cpus": host_cpus if isinstance(host_cpus, int) and host_cpus >= 1 else None,
+        "host_cpus": _host_cpus(),
         "host_ram_mb": _host_ram_mb(),
         "oom_killed": None,
         "container_mem_limit_mb": None,

@@ -305,6 +305,57 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       outcome: 'forwarded', status: 500,
     };
     expect(infraClass(h, true, [housekeeping200, server500], null, null, false, false, { cellModel: ASTRA })).toBe('no_model_response');
+
+    // A housekeeping-only 429 does not override a confirmed cell-model refusal into rate_limited
+    const housekeeping429: UsageLine = {
+      at: '2026-12-11T00:00:06Z', key: 't-refusal', provider: 'openai', route: '/v1/responses', model: 'gpt-5.6-luna',
+      outcome: 'forwarded', status: 429,
+    };
+    expect(infraClass(h, true, [housekeeping429, ...refusalOnly], null, null, false, false, { cellModel: ASTRA })).toBeNull();
+
+    // Missing task-container receipt when qm-core-infra.json is present still flags incomplete for QM
+    const qmOnlyDir = join(tmp, 'qm-missing-main-' + ++seq);
+    mkdirSync(qmOnlyDir, { recursive: true });
+    writeFileSync(join(qmOnlyDir, 'qm-core-infra.json'), JSON.stringify({
+      host_cpus: 4, host_ram_mb: 16384, oom_killed: false, containers_inspected: 2,
+    }));
+    const qmOnly = readHostContainerInfra(qmOnlyDir, { requireQmCore: true });
+    expect(qmOnly.oom_killed).toBeNull();
+    expect(qmOnly.inspect_error).toContain('container-infra.json missing');
+  });
+
+  test('egress.py _capture_container_infra writes host_cpus and inspect_error when compose discovery raises', () => {
+    const td = join(tmp, 'egress-exc-' + ++seq);
+    mkdirSync(join(td, 'agent'), { recursive: true });
+    const py = [
+      'import asyncio, json, sys, types',
+      'from pathlib import Path',
+      'sys.path.insert(0, ' + JSON.stringify(HERE) + ')',
+      // Stub harbor dependencies so BlocklistDockerEnvironment can be imported cleanly without Harbor venv
+      'for mod in ("harbor", "harbor.environments", "harbor.environments.docker", "harbor.environments.docker.docker", "harbor.environments.docker.utils", "harbor.models", "harbor.models.task", "harbor.models.task.config", "harbor.models.trial", "harbor.models.trial.paths", "harbor.utils", "harbor.utils.network"):',
+      '    sys.modules.setdefault(mod, types.ModuleType(mod))',
+      'class _FakeDockerEnv: pass',
+      'sys.modules["harbor.environments.docker.docker"].DockerEnvironment = _FakeDockerEnv',
+      'sys.modules["harbor.environments.docker.utils"].default_docker_platform = lambda *a, **k: "linux/amd64"',
+      'sys.modules["harbor.environments.docker.utils"].ensure_docker_image_built = lambda *a, **k: None',
+      'sys.modules["harbor.models.task.config"].NetworkPolicy = object',
+      'sys.modules["harbor.models.trial.paths"].EnvironmentPaths = object',
+      'sys.modules["harbor.utils.network"].NetworkMode = object',
+      'import egress',
+      'env = object.__new__(egress.BlocklistDockerEnvironment)',
+      'env.trial_paths = types.SimpleNamespace(trial_dir=Path(' + JSON.stringify(td) + '), agent_dir=Path(' + JSON.stringify(join(td, 'agent')) + '))',
+      'async def _boom(*a, **kw): raise RuntimeError("compose boom")',
+      'env._run_docker_compose_command = _boom',
+      'asyncio.run(env._capture_container_infra())',
+      'rec = json.loads((Path(' + JSON.stringify(td) + ') / "container-infra.json").read_text())',
+      'assert isinstance(rec["host_cpus"], int) and rec["host_cpus"] >= 1, rec',
+      'assert rec["oom_killed"] is None and rec["containers_inspected"] == 0, rec',
+      'assert rec["inspect_error"] == "compose boom", rec',
+      'print("EGRESS_EXC_OK")',
+    ].join('\n');
+    const r = spawnSync('python3', ['-c', py], { env: { PATH }, encoding: 'utf8' });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('EGRESS_EXC_OK');
   });
 
   test('non-2xx OpenAI refusal error bodies are logged as safety_stop by MeteringProxy and detected by refusals.ts', async () => {
