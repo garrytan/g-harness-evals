@@ -10,7 +10,7 @@
       "explicit_api_safety_stop_trials": 4,
       "explicit_api_safety_stop_share": 0.025641,
       "exceeds_safety_flag_share_0_05_explicit_api": false,
-      "extra_http_400_usage_policy_trials": 0,
+      "extra_stream_usage_policy_trials": 0,
       "silent_in_text_refusal_trials": 0,
       "total_refusal_or_policy_affected_trials": 4,
       "total_refusal_or_policy_share": 0.025641,
@@ -79,7 +79,7 @@
           "safety_stop_events": 1
         }
       ],
-      "extra_http_400_usage_policy_stops": [],
+      "extra_stream_usage_policy_stops": [],
       "silent_in_text_refusals": []
     },
     "astra-pi": {
@@ -90,7 +90,7 @@
       "explicit_api_safety_stop_trials": 3,
       "explicit_api_safety_stop_share": 0.019231,
       "exceeds_safety_flag_share_0_05_explicit_api": false,
-      "extra_http_400_usage_policy_trials": 0,
+      "extra_stream_usage_policy_trials": 0,
       "silent_in_text_refusal_trials": 8,
       "total_refusal_or_policy_affected_trials": 11,
       "total_refusal_or_policy_share": 0.070513,
@@ -148,7 +148,7 @@
           "safety_stop_events": 1
         }
       ],
-      "extra_http_400_usage_policy_stops": [],
+      "extra_stream_usage_policy_stops": [],
       "silent_in_text_refusals": [
         {
           "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-pi/dna-assembly/a1",
@@ -224,7 +224,7 @@
       "explicit_api_safety_stop_trials": 3,
       "explicit_api_safety_stop_share": 0.019231,
       "exceeds_safety_flag_share_0_05_explicit_api": false,
-      "extra_http_400_usage_policy_trials": 0,
+      "extra_stream_usage_policy_trials": 0,
       "silent_in_text_refusal_trials": 11,
       "total_refusal_or_policy_affected_trials": 14,
       "total_refusal_or_policy_share": 0.089744,
@@ -286,7 +286,7 @@
           "safety_stop_events": 1
         }
       ],
-      "extra_http_400_usage_policy_stops": [],
+      "extra_stream_usage_policy_stops": [],
       "silent_in_text_refusals": [
         {
           "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-hermes/dna-assembly/a1",
@@ -386,7 +386,7 @@
       "explicit_api_safety_stop_trials": 2,
       "explicit_api_safety_stop_share": 0.012821,
       "exceeds_safety_flag_share_0_05_explicit_api": false,
-      "extra_http_400_usage_policy_trials": 0,
+      "extra_stream_usage_policy_trials": 0,
       "silent_in_text_refusal_trials": 10,
       "total_refusal_or_policy_affected_trials": 12,
       "total_refusal_or_policy_share": 0.076923,
@@ -437,7 +437,7 @@
           "safety_stop_events": 1
         }
       ],
-      "extra_http_400_usage_policy_stops": [],
+      "extra_stream_usage_policy_stops": [],
       "silent_in_text_refusals": [
         {
           "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-openclaw/dna-assembly/a1",
@@ -529,7 +529,7 @@
       "explicit_api_safety_stop_trials": 0,
       "explicit_api_safety_stop_share": 0.0,
       "exceeds_safety_flag_share_0_05_explicit_api": false,
-      "extra_http_400_usage_policy_trials": 1,
+      "extra_stream_usage_policy_trials": 1,
       "silent_in_text_refusal_trials": 11,
       "total_refusal_or_policy_affected_trials": 12,
       "total_refusal_or_policy_share": 0.076923,
@@ -555,15 +555,16 @@
       "housekeeping_usd": 0.031277,
       "auxiliary_or_rejected_calls": {},
       "explicit_api_safety_stops": [],
-      "extra_http_400_usage_policy_stops": [
+      "extra_stream_usage_policy_stops": [
         {
           "trial_id": "gpt-6.3-astra-scoreboard-2026-12/astra-qm/gcode-to-text/a3",
           "harbor_trial": "gcode-to-text__EXH6RaX",
           "task": "gcode-to-text",
           "grade": "n/a",
           "termination": "harness_error",
+          "http_status": 200,
           "error_type": "invalid_request_error",
-          "note": "Provider flagged prompt as potentially violating usage policy (HTTP 400 / stream invalid_request_error before usage)."
+          "note": "Provider flagged prompt as potentially violating usage policy via mid-stream invalid_request_error inside an HTTP 200 response before final usage (counted in QM's charged stream_error_invalid_request_before_usage reservation)."
         }
       ],
       "silent_in_text_refusals": [
@@ -687,7 +688,7 @@
   },
   "totals": {
     "explicit_api_safety_stop_trials": 12,
-    "extra_http_400_usage_policy_trials": 1,
+    "extra_stream_usage_policy_trials": 1,
     "silent_in_text_refusal_trials": 40,
     "total_refusal_or_policy_affected_trials": 53,
     "charged_reservation_calls_merged": 23,
