@@ -313,6 +313,14 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     };
     expect(infraClass(h, true, [housekeeping429, ...refusalOnly], null, null, false, false, { cellModel: ASTRA })).toBeNull();
 
+    // A 5xx server outage whose error message mentions content_filter is never treated as a refusal or scored failure
+    const outage503: UsageLine = {
+      at: '2026-12-11T00:00:10Z', key: 't-refusal', provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra',
+      outcome: 'forwarded', status: 503, error_body: { error: { type: 'server_error', message: 'content_filter service unavailable' } },
+    };
+    expect(isProxySafetyStop(outage503)).toBe(false);
+    expect(infraClass(h, true, [outage503], null, null, false, false, { cellModel: ASTRA })).toBe('no_model_response');
+
     // Missing task-container receipt when qm-core-infra.json is present still flags incomplete for QM
     const qmOnlyDir = join(tmp, 'qm-missing-main-' + ++seq);
     mkdirSync(qmOnlyDir, { recursive: true });
@@ -351,6 +359,11 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       'assert isinstance(rec["host_cpus"], int) and rec["host_cpus"] >= 1, rec',
       'assert rec["oom_killed"] is None and rec["containers_inspected"] == 0, rec',
       'assert rec["inspect_error"] == "compose boom", rec',
+      'async def _empty_timeout(*a, **kw): raise asyncio.TimeoutError()',
+      'env._run_docker_compose_command = _empty_timeout',
+      'asyncio.run(env._capture_container_infra())',
+      'rec2 = json.loads((Path(' + JSON.stringify(td) + ') / "container-infra.json").read_text())',
+      'assert rec2["inspect_error"] == "TimeoutError", rec2',
       'print("EGRESS_EXC_OK")',
     ].join('\n');
     const r = spawnSync('python3', ['-c', py], { env: { PATH }, encoding: 'utf8' });

@@ -1556,7 +1556,10 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
             if failed_inspect:
                 record["inspect_error"] = f"docker inspect failed for: {', '.join(failed_inspect)}"[:300]
         except Exception as exc:
-            record["inspect_error"] = str(exc)[:300]
+            err = (str(exc) or type(exc).__name__)[:300]
+            if failed_inspect:
+                err = f"docker inspect failed for: {', '.join(failed_inspect)}; {err}"[:300]
+            record["inspect_error"] = err
         try:
             # Host-only trial_dir (sibling of agent logs_dir, never agent-writable /logs/agent) with O_NOFOLLOW.
             out_path = Path(self.logs_dir).parent / "qm-core-infra.json"

@@ -346,7 +346,7 @@ export const upstreamTrouble = (m: Meter | null | undefined) => !!m?.upstream &&
 /** A non-2xx answer whose error code or type names a provider refusal (OpenAI's arrive as errors, not as a finish):
  *  `error:<code>`, the form week.ts safetySignals reads from the same usage-line fields. */
 export function refusalErrorStop(status: number, facts: Pick<UsageLine, 'error_body' | 'error_text'>): string | undefined {
-  if (!(status >= 400)) return undefined;
+  if (!(status >= 400 && status < 500)) return undefined;
   const m = /\b(cyber_policy\w*|content_filter\w*|content_policy\w*)\b/.exec(JSON.stringify(facts.error_body ?? null) + ' ' + (facts.error_text ?? ''));
   return m ? 'error:' + m[1] : undefined;
 }

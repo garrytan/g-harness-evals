@@ -289,6 +289,7 @@ async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, An
         "containers_inspected": 0,
     }
     failed_inspect: list[str] = []
+    inspect_errors: list[str] = []
     for cid in container_ids:
         cid = cid.strip()
         if not cid:
@@ -320,9 +321,11 @@ async def _inspect_container_infra(container_ids: Sequence[str]) -> dict[str, An
             if len(parts) >= 4 and parts[3].isdigit() and int(parts[3]) > 0:
                 record["container_cpus"] = round(int(parts[3]) / 1e9, 2)
         except Exception as exc:
-            record["inspect_error"] = str(exc)[:300]
-    if failed_inspect and "inspect_error" not in record:
-        record["inspect_error"] = f"docker inspect failed for: {', '.join(failed_inspect)}"[:300]
+            inspect_errors.append((str(exc) or type(exc).__name__)[:300])
+    if failed_inspect:
+        inspect_errors.append(f"docker inspect failed for: {', '.join(failed_inspect)}")
+    if inspect_errors:
+        record["inspect_error"] = "; ".join(inspect_errors)[:300]
     return record
 
 
@@ -433,7 +436,7 @@ class BlocklistDockerEnvironment(DockerEnvironment):
                     cids = [line.strip() for line in out_b.decode("utf-8", errors="replace").splitlines() if line.strip()]
             record = await _inspect_container_infra(cids)
         except Exception as exc:
-            record = {"host_cpus": _host_cpus(), "host_ram_mb": _host_ram_mb(), "oom_killed": None, "container_mem_limit_mb": None, "container_mem_reservation_mb": None, "container_cpus": None, "containers_inspected": 0, "inspect_error": str(exc)[:300]}
+            record = {"host_cpus": _host_cpus(), "host_ram_mb": _host_ram_mb(), "oom_killed": None, "container_mem_limit_mb": None, "container_mem_reservation_mb": None, "container_cpus": None, "containers_inspected": 0, "inspect_error": (str(exc) or type(exc).__name__)[:300]}
         try:
             # Write to host-only trial_dir (never agent-writable agent_dir / /logs/agent) with O_NOFOLLOW.
             out_dir = getattr(self.trial_paths, "trial_dir", None) or Path(self.trial_paths.agent_dir).parent

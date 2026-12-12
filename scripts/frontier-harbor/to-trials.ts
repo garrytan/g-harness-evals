@@ -495,7 +495,7 @@ export function infraClass(h: HarborTrial, bound: boolean, lines: UsageLine[], e
     : lines;
   if (cellLines.some((l) => l.status === 429)) return 'rate_limited';
   if (!bound) return 'setup_failed';
-  if (!cellLines.some((l) => l.outcome === 'forwarded' && ((l.status ?? 0) < 400 || isProxySafetyStop(l)))) return 'no_model_response';
+  if (!cellLines.some((l) => l.outcome === 'forwarded' && ((l.status ?? 0) < 400 || ((l.status ?? 0) < 500 && isProxySafetyStop(l))))) return 'no_model_response';
   return null;
 }
 
