@@ -19,7 +19,6 @@ date: "2026-12-14"
 - **The lesson this run is after:** Should Pi ask a model from another family to check Opus's work whenever Opus tries to finish?
 - **Answer:** No for this configuration: the observer cost more per solve and showed no reliable solve-rate gain.
 - **Verdict:** Verdict: KEEP plain Pi 1.5.0 as default for Claude Opus 5.5 (do not adopt standalone cross-family --stop-gate).
-- **Settled:** Leave the Pi default unchanged and do not port this standalone check to QM.
 - **Status:** Published (PR #90; independent non-author reproduction check **PASS**, see [Section 8](#8-non-author-reproduction-check)). Deterministic Docker pytest verifiers graded the work, so no model-grader audit applies ([grader-audit.na.json](grader-audit.na.json)). [Report standard](../../report-standard.md) · [Grader audit](../../grader-audit.md) · [Glossary](../../glossary.md)
 - **Verify offline ($0, no API keys):** `bun run verify --run 2026-12-opus-stop-gate-52` → `MATCH`, 2 published files rebuilt, 1,039 numbers compared.
 
@@ -336,7 +335,7 @@ Require at least 10 discriminating tasks and zero observer-induced regressions o
 | `rollback_trigger` | No production rollout authorized; if an experimental opt-in flag ever ships behind a toggle, disable immediately if paired solve rate drops >2 percentage points or cost per solved task exceeds 1.05x plain across >=20 tasks, or if any observer reminder causes a destructive repository rewrite (`git filter-repo`, force-reset). Revert by omitting `--stop-gate` / removing `layers/stop-gate.ts` from extension loading. |
 | `independent_verifier` | Non-author verifier (distinct from study author and prose drafter) on `google/gemini-4-neon` `xhigh` (Section 8 reproduction check) and owning product team verification before any future opt-in experiment. |
 
-## Next time
+## Later
 
 ### What we would change if we ran this again
 

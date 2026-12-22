@@ -9,7 +9,7 @@ Run: `opus-stop-gate-52-2026-12` · 208 scored trials (52 tasks x 2 attempts x 2
 | Setup | Solves | Pass rate (95% CI) | pass^2 (95% CI) | pass@2 (95% CI) | Rerun flip (95% CI) | USD/solve (95% CI) | USD/trial | Median / p90 wall | Timeouts | Cache hit (vs plain) | Safety (term / any-main / any-prov) |
 |---|---:|---|---|---|---|---|---:|---|---:|---|---|
 | opus-plain | 88/104 | 84.6% [75.0%, 93.3%] | 80.8% [69.2%, 90.4%] | 88.5% [78.8%, 96.2%] | 7.7% [1.9%, 15.4%] | $0.54 [$0.33, $0.80] | $0.46 | 163.5s / 1261.2s | 4 | 94.12% | 9 / 9 / 9 |
-| opus-stop-gate | 81/104 | 77.9% [67.3%, 87.5%] | 73.1% [61.5%, 84.6%] | 82.7% [71.2%, 92.3%] | 9.6% [1.9%, 17.3%] | $0.68 [$0.48, $0.92] | $0.53 | 249.4s / 1392.0s | 7 | 92.81% (-1.30 pp) | 9 / 9 / 9 |
+| opus-stop-gate | 91/104 | 77.9% [67.3%, 87.5%] | 73.1% [61.5%, 84.6%] | 82.7% [71.2%, 92.3%] | 9.6% [1.9%, 17.3%] | $0.68 [$0.48, $0.92] | $0.53 | 249.4s / 1392.0s | 7 | 92.81% (-1.30 pp) | 9 / 9 / 9 |
 
 ## Primary contrast and secondary sensitivities (opus-stop-gate minus opus-plain)
 
