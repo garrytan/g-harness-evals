@@ -234,3 +234,5 @@ Start from the engineering or research question you are trying to answer. Every 
 | 2026-11-03 | [2026-10-25-v02-pilot](../benchmarks/2026-10-25-v02-pilot/report.md) | reported | Appendix pilot (v0.2 dev Haiku) |
 | 2026-11-03 | [2026-10-25-v02-heldout](../benchmarks/2026-10-25-v02-heldout/report.md) | reported | Appendix run (v0.2 held-out Haiku/Sonnet) |
 | 2026-10-22 | [2026-10-22-m0-smoke](../benchmarks/2026-10-22-m0-smoke/PREREGISTRATION.md) | prereg-only | Prereg only (smoke plan; no report) |
+
+Made-up line for a CI test — it has a long dash.
