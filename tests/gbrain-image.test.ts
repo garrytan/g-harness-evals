@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildInstaller, bundleDigest, compiledTokens, fileEntries, HERMES_ALLOWLIST_LOCK, hermesHookRule, hermesServicePath, hookWords, INSTALLER_BLOCK_BEGIN, keptSlugs, listFiles, verifyFiles, viewFiles, type InstallManifest, type InstallerRecord } from '../gbrain/build-install.ts';
 import { EMBEDDING_MODELS, keylessEnv } from '../gbrain/build-brain.ts';
-import { gbrainImageCommit, gbrainImageInputs, gbrainImageTarget, imageCommitProblem, installerHookProblem, keylessImageProblem } from '../runner/trial/gbrain.ts';
+import { gbrainImageCommit, gbrainImageInputs, gbrainImageTarget, imageCommitProblem, installerHookProblem, keylessImageProblem, mergeSourceGrants, type SourceGrantsProbe } from '../runner/trial/gbrain.ts';
 import { publicImageProblem, sealedImageProblem, sealedImageTag, type OpeningReceipt } from '../runner/heldout/sealed.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -328,6 +328,21 @@ test('pin.json: the two surfaces with their tool counts, recall on both, the emb
   expect(entrypoint).not.toMatch(/\$OPENAI_API_KEY|\$\{OPENAI_API_KEY/);
 });
 
+test('three shares of the source-grant probe join to the evidence one probe gives', () => {
+  const grants: Record<string, string[]> = { ann: ['a'], bo: ['a', 'b'], cy: ['a', 'b', 'c'], di: ['a'] };
+  const share = (members: string[], over: Partial<SourceGrantsProbe> = {}): SourceGrantsProbe => ({
+    ready_ms: 100 * members.length, image_id: 'sha256:1', members: members.length, calls: 10 * members.length, rows: members.length, sources_seen: 0, seen_sources: [...new Set(members.flatMap((m) => grants[m]!))].sort(),
+    outside: [], denied: members.map((member) => ({ member, source_id: 'x', code: 'permission_denied' })), foreign: members.map((member) => ({ member, source_id: 'z', rows_from_it: true })),
+    differs: false, search_sources: Object.fromEntries(members.map((m) => [`rate|${m}`, grants[m]!])), rows_by_tool: { search: members.length, query: 0 }, token_alone: null, ...over,
+  });
+  const leak = { member: 'bo', tool: 'search', query: 'rate', slug: 'dev/x', source_id: 'c' };
+  const joined = mergeSourceGrants([share(['ann', 'di']), share(['bo'], { outside: [leak] }), share(['cy'])]);
+  expect(joined).toMatchObject({ ready_ms: 200, members: 4, calls: 40, rows: 4, sources_seen: 3, seen_sources: ['a', 'b', 'c'], outside: [leak], differs: true, rows_by_tool: { search: 4, query: 0 }, token_alone: null });
+  expect(joined.denied.map((d) => d.member)).toEqual(['ann', 'bo', 'cy', 'di']);
+  expect(joined.foreign.map((d) => d.member)).toEqual(['ann', 'bo', 'cy', 'di']);
+  expect(mergeSourceGrants([share(['ann']), share(['di'])]).differs).toBe(false);
+});
+
 test('every dev brain stage builds from the public world when a sealed set brings its own world (OWN_WORLD)', () => {
   const dockerfile = readFileSync(join(ROOT, 'gbrain', 'Dockerfile'), 'utf8');
   const stages = dockerfile.split(/^(?=FROM )/m).filter((s) => /--split dev\b/.test(s));
@@ -454,6 +469,16 @@ test('scripts/build-gbrain-image.sh supports --target keyword|keyword-keyless|em
   expect(embTarget.out).toContain('--target keyword -t harness-eval/gbrain:dev');
   expect(embTarget.out).toContain('embedded build:');
   expect(runDry(['--target', 'embedded', '--embedded']).status).toBe(0);
+  const gitDir = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+  const fromClone = runDry(['--target', 'keyword-keyless', '--gbrain', head, '--gbrain-git', gitDir]);
+  expect(fromClone.status).toBe(0);
+  expect(fromClone.out).toContain(`--build-context gbrain-git=${gitDir} `);
+  for (const args of [['--gbrain', head], ['--target', 'keyword-keyless', '--gbrain', 'master'], ['--target', 'keyword-keyless', '--gbrain', '0'.repeat(40)]]) {
+    const refused = runDry([...args, '--gbrain-git', gitDir]);
+    expect(refused.status).toBe(2);
+    expect(refused.err).toContain('--gbrain-git needs --target keyword-keyless');
+  }
   const badVal = runDry(['--target', 'builder']);
   expect(badVal.status).toBe(2);
   expect(badVal.err).toContain('--target must be keyword, keyword-keyless or embedded');

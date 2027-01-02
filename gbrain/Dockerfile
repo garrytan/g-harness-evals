@@ -61,20 +61,26 @@ FROM scratch AS heldout-corpus
 # dev-corpus=<dir> holding dev/ replaces it.
 FROM scratch AS dev-corpus
 
-FROM oven/bun:1.4.4-debian AS base
+# The Git directory of a gbrain clone that already holds the commit, empty by default; scripts/build-gbrain-image.sh --gbrain-git
+# replaces it, so the keyless check can fetch gbrain while this file's first layers build.
+FROM scratch AS gbrain-git
+
+FROM oven/bun:1.4.4-debian AS tools
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM tools AS base
 ARG GBRAIN_COMMIT
 ARG GBRAIN_VERSION
 ARG SEALED_WORLD_SHA256=
 ARG SEALED_CORPUS_SHA256=
 ARG WORLD_SHA256=
 ARG DEV_CORPUS_SHA256=
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git jq \
-    && rm -rf /var/lib/apt/lists/*
-# A shallow fetch of exactly the pinned commit (a full sha or a branch name; GitHub serves both).
-RUN git init --quiet /opt/gbrain && cd /opt/gbrain \
+# A shallow fetch of exactly the pinned commit (a full sha or a branch name; GitHub serves both), or its objects from gbrain-git.
+RUN --mount=type=bind,from=gbrain-git,target=/gbrain-git git init --quiet /opt/gbrain && cd /opt/gbrain \
     && git remote add origin https://github.com/garrytan/gbrain.git \
-    && git fetch --quiet --depth 1 origin "$GBRAIN_COMMIT" \
-    && git checkout --quiet FETCH_HEAD \
+    && if [ -d /gbrain-git/objects ]; then export GIT_ALTERNATE_OBJECT_DIRECTORIES=/gbrain-git/objects && git checkout --quiet "$GBRAIN_COMMIT"; \
+       else git fetch --quiet --depth 1 origin "$GBRAIN_COMMIT" && git checkout --quiet FETCH_HEAD; fi \
     && resolved="$(git rev-parse HEAD)" && version="$(cat VERSION)" \
     && if [ -n "$GBRAIN_VERSION" ] && [ "$version" != "$GBRAIN_VERSION" ]; then echo "gbrain VERSION is $version, GBRAIN_VERSION asks for $GBRAIN_VERSION" >&2; exit 1; fi \
     && bun install --frozen-lockfile \

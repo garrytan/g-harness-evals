@@ -947,7 +947,7 @@ export function writeKeylessTasks(tasksRoot: string): Record<'starter' | 'verbs'
 async function keyless(a: Args, ref: ResolvedRef, tag: string, dir: string): Promise<number> {
   const started = Date.now();
   const { executeRun } = await import('../runner/trial/run.ts');
-  const { probeGbrainImage, exportInstallView, probeSourceGrants } = await import('../runner/trial/gbrain.ts');
+  const { probeGbrainImage, exportInstallView, probeSourceGrants, mergeSourceGrants } = await import('../runner/trial/gbrain.ts');
   const { installViewDir } = await import('../runner/trial/trial.ts');
   const pin = JSON.parse(readFileSync(join(ROOT, 'gbrain', 'pin.json'), 'utf8')) as PinSurfaces;
   const runDir = join(dir, 'keyless');
@@ -982,10 +982,14 @@ async function keyless(a: Args, ref: ResolvedRef, tag: string, dir: string): Pro
       return { surface, healthy: false, ready_ms: null, version: null, tools: [], trial: null };
     }
   };
-  // The told-scoped rung (gbrain#7481): the dev company brain under source_ids, once per member and query, directly against the image.
+  // The told-scoped rung (gbrain#7481): the dev company brain under source_ids, once per member and query, directly against the image, a third of the members each in
+  // three containers because one gbrain answers the calls one after another.
   const scoped: ScopedEvidence = { probe: null, probe_error: null, grants: null, trial: null };
   const probeScoped = async (): Promise<void> => { try {
-    const p = await probeSourceGrants(tag, 'dev', join(runDir, 'probe-sources'));
+    const shares = await Promise.allSettled([0, 1, 2].map((index) => probeSourceGrants(tag, 'dev', join(runDir, `probe-sources-${index}`), undefined, 'sources', 'company', { index, of: 3 })));
+    const failed = shares.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+    if (failed) throw failed.reason;
+    const p = mergeSourceGrants(shares.flatMap((x) => (x.status === 'fulfilled' ? [x.value] : [])));
     scoped.probe = { members: p.members, calls: p.calls, rows: p.rows, sources_seen: p.sources_seen, outside: p.outside, denied: p.denied, foreign: p.foreign, differs: p.differs, rows_by_tool: p.rows_by_tool };
     console.log(`SCOPED: ${p.members} members, ${p.calls} scoped calls, ${p.rows} rows (${Object.entries(p.rows_by_tool).map(([t, n]) => `${t} ${n}`).join(', ')}) over ${p.sources_seen} sources, ${p.outside.length} outside the grant, ${p.denied.filter((d) => d.code === 'permission_denied').length}/${p.denied.length} unknown ids permission_denied, foreign federated source readable under the unscoped token for ${p.foreign.filter((f) => f.rows_from_it).length}/${p.foreign.length} members, narrowing differs=${p.differs}, ready in ${p.ready_ms} ms`);
   } catch (e) {

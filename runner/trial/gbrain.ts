@@ -523,7 +523,7 @@ export async function probeGbrainImage(image: string, scratchDir: string, o: { s
  *  as the tap sends them, so the two layers are checked together. */
 export const SOURCE_PROBE_QUERIES = ['incident', 'rate', 'door', 'budget', 'meeting', 'contract', 'ticket', 'update'] as const;
 
-export async function probeSourceGrants(image: string, split: 'dev' | 'heldout', scratchDir: string, queries: readonly string[] = SOURCE_PROBE_QUERIES, scope: 'sources' | 'member-sources' = 'sources', brain: 'company' | 'member' = 'company'): Promise<{
+export interface SourceGrantsProbe {
   ready_ms: number; image_id: string; members: number; calls: number; rows: number; sources_seen: number;
   /** Every row outside the requester's grant: member, tool, query, slug and source. Empty is the pass. */
   outside: Array<{ member: string; tool: string; query: string; slug: string; source_id: string }>;
@@ -544,9 +544,14 @@ export async function probeSourceGrants(image: string, split: 'dev' | 'heldout',
  *  it one get_page of a slug inside the grant, which must come back as the page, so an all-refused read cannot pass vacuously.
  *  "The page" means a reply whose slug is the one asked for. Under the token alone list_pages is paged to the end. */
   token_alone: null | { rows_by_tool: Record<string, number>; slug_reads: Array<{ member: string; slug: string; source_id: string; code: string | null; unscoped_code: string | null; own_slug: string | null; own_code: string | null }> };
-}> {
+  /** Every source a scoped call returned a row from (sources_seen counts them), and per "query|member" the sources its search returned. */
+  seen_sources: string[];
+  search_sources: Record<string, string[]>;
+}
+
+export async function probeSourceGrants(image: string, split: 'dev' | 'heldout', scratchDir: string, queries: readonly string[] = SOURCE_PROBE_QUERIES, scope: 'sources' | 'member-sources' = 'sources', brain: 'company' | 'member' = 'company', part: { index: number; of: number } = { index: 0, of: 1 }): Promise<SourceGrantsProbe> {
   const { scopeRequest, SOURCE_SCOPED_TOOLS } = await import('../../world/services/gbrain-tap.ts');
-  const sidecar = await startGbrainSidecar({ trialId: 'preflight', trialSlug: `preflight-${scope}-${brain}-${split}-${process.pid}`, split, outDir: scratchDir, image, brain, scope });
+  const sidecar = await startGbrainSidecar({ trialId: 'preflight', trialSlug: `preflight-${scope}-${brain}-${split}-${process.pid}${part.of > 1 ? `-${part.index}` : ''}`, split, outDir: scratchDir, image, brain, scope });
   const fail = (what: string) => new RunnerError('HE-GBRAIN-002', `the ${brain} brain for ${split} in ${image} ${what}; fix: rebuild the image (gbrain/README.md, "The ${brain} brain")`);
   try {
     if (!sidecar.grants) throw fail(`started under scope "${scope}" without grants`);
@@ -555,6 +560,7 @@ export async function probeSourceGrants(image: string, split: 'dev' | 'heldout',
     const rowsOf = (p: unknown): Array<{ slug?: string; source_id?: string }> | null => Array.isArray(p) ? p : p && typeof p === 'object' && ROW_KEYS.some((k) => Array.isArray((p as Record<string, unknown>)[k])) ? ROW_KEYS.flatMap((k) => { const v = (p as Record<string, unknown>)[k]; return Array.isArray(v) ? v : []; }) : null;
     const rows_by_tool: Record<string, number> = Object.fromEntries([...SOURCE_SCOPED_TOOLS].map((t) => [t, 0]));
     const allSources = new Set(Object.values(sidecar.grants.members).flat());
+    const probed = Object.entries(sidecar.grants.members).sort(([a], [b]) => a.localeCompare(b)).filter((_, n) => n % part.of === part.index);
     const outside: Array<{ member: string; tool: string; query: string; slug: string; source_id: string }> = [];
     const denied: Array<{ member: string; source_id: string; code: string | null }> = [];
     const foreign: Array<{ member: string; source_id: string; rows_from_it: boolean | null }> = [];
@@ -564,7 +570,7 @@ export async function probeSourceGrants(image: string, split: 'dev' | 'heldout',
     const slugBySource = new Map<string, string>();
     const token_alone = scope === 'member-sources' ? { rows_by_tool: Object.fromEntries([...SOURCE_SCOPED_TOOLS].map((t) => [t, 0])) as Record<string, number>, slug_reads: [] as Array<{ member: string; slug: string; source_id: string; code: string | null; unscoped_code: string | null; own_slug: string | null; own_code: string | null }> } : null;
     const tokenOf = (member: string) => scope === 'member-sources' ? sidecar.tokens!.members[member] : sidecar.token;
-    for (const [member, grant] of Object.entries(sidecar.grants.members).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [member, grant] of probed) {
       const token = tokenOf(member);
       if (!token) throw fail(`has a source grant for ${member} but no token for it in tokens.json`);
       for (const alone of token_alone ? [false, true] : [false]) for (const query of queries) for (const tool of SOURCE_SCOPED_TOOLS) {
@@ -611,7 +617,7 @@ export async function probeSourceGrants(image: string, split: 'dev' | 'heldout',
       }
     }
     // The member token is all that guards a slug read (get_page takes no source_ids), so each member asks for a page it may not read.
-    if (token_alone) for (const [member, grant] of Object.entries(sidecar.grants.members).sort(([a], [b]) => a.localeCompare(b))) {
+    if (token_alone) for (const [member, grant] of probed) {
       const sorted = [...slugBySource].sort(([a], [b]) => a.localeCompare(b));
       const target = sorted.find(([source_id]) => !grant.includes(source_id));
       if (!target) continue;
@@ -624,15 +630,36 @@ export async function probeSourceGrants(image: string, split: 'dev' | 'heldout',
       };
       token_alone.slug_reads.push({ member, slug: target[1], source_id: target[0], code: await read(target[1]), unscoped_code: await read(target[1], sidecar.token), own_slug: own?.[1] ?? null, own_code: own ? await read(own[1]) : 'no slug inside the grant' });
     }
-    let differs = false;
-    for (const query of queries) {
-      const sets = Object.keys(sidecar.grants.members).map((m) => [...(perQuery.get(`${query}|${m}`) ?? new Set<string>())].sort().join(','));
-      if (new Set(sets).size > 1) { differs = true; break; }
-    }
-    return { ready_ms: sidecar.ready_ms, image_id: sidecar.image_id, members: Object.keys(sidecar.grants.members).length, calls, rows, sources_seen: seen.size, outside, denied, foreign, differs, rows_by_tool, token_alone };
+    const search_sources = Object.fromEntries(queries.flatMap((query) => probed.map(([m]) => [`${query}|${m}`, [...(perQuery.get(`${query}|${m}`) ?? new Set<string>())].sort()] as const)));
+    return { ready_ms: sidecar.ready_ms, image_id: sidecar.image_id, members: probed.length, calls, rows, sources_seen: seen.size, seen_sources: [...seen].sort(), outside, denied, foreign, differs: searchSourcesDiffer(search_sources), search_sources, rows_by_tool, token_alone };
   } finally {
     await sidecar.stop(5_000);
   }
+}
+
+/** Two members' searches for one query returned different source sets. */
+function searchSourcesDiffer(search: Record<string, string[]>): boolean {
+  const byQuery = new Map<string, Set<string>>();
+  for (const [key, sources] of Object.entries(search)) {
+    const query = key.slice(0, key.lastIndexOf('|'));
+    byQuery.set(query, (byQuery.get(query) ?? new Set()).add(sources.join(',')));
+  }
+  return [...byQuery.values()].some((sets) => sets.size > 1);
+}
+
+/** One probe's evidence from several that each took their share of the members (scope "sources", which has no token_alone part). */
+export function mergeSourceGrants(parts: readonly SourceGrantsProbe[]): SourceGrantsProbe {
+  if (parts.some((p) => p.token_alone)) throw new Error('mergeSourceGrants joins probes of scope "sources" only');
+  const sum = (f: (p: SourceGrantsProbe) => number) => parts.reduce((n, p) => n + f(p), 0);
+  const byMember = <T extends { member: string }>(f: (p: SourceGrantsProbe) => T[]) => parts.flatMap(f).sort((a, b) => a.member.localeCompare(b.member));
+  const seen_sources = [...new Set(parts.flatMap((p) => p.seen_sources))].sort();
+  const search_sources = Object.assign({}, ...parts.map((p) => p.search_sources)) as Record<string, string[]>;
+  return {
+    ready_ms: Math.max(...parts.map((p) => p.ready_ms)), image_id: parts[0]!.image_id, members: sum((p) => p.members), calls: sum((p) => p.calls), rows: sum((p) => p.rows),
+    sources_seen: seen_sources.length, seen_sources, outside: byMember((p) => p.outside), denied: byMember((p) => p.denied), foreign: byMember((p) => p.foreign),
+    differs: searchSourcesDiffer(search_sources), search_sources, token_alone: null,
+    rows_by_tool: Object.fromEntries(Object.keys(parts[0]!.rows_by_tool).map((t) => [t, sum((p) => p.rows_by_tool[t] ?? 0)])),
+  };
 }
 
 /** C4 ("rows with each layer off"): the four ways a call can reach the member brain, by which scope layer is on. */
