@@ -7,7 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { buildBrain, companyGrants, companyPageList, companySources, keylessEnv, memberReadsFile, pageList, SOURCE_ID_RE, sourceIdFor, tokenMembers, type CompanyBrainManifest } from '../gbrain/build-brain.ts';
+import { buildBrain, companyGrants, companyPageList, companySources, keylessEnv, memberReadsFile, pageList, SOURCE_ID_RE, sourceIdFor, syncedImports, tokenMembers, type CompanyBrainManifest } from '../gbrain/build-brain.ts';
 import { canReadFile } from '../runner/grade/predicates.ts';
 import { savedFactsOf } from '../world/services/gbrain-tap.ts';
 import { world } from './world-helpers.ts';
@@ -37,6 +37,26 @@ test('the bot-visible page list is unchanged by the company brain (pinned digest
   // The gbrain arm's image manifests were built from this list; a change here is a new pin for that arm too.
   expect(pageList(world, 'heldout').map((p) => p.page_slug).join('\n')).toMatchSnapshot();
   expect(pageList(world, 'dev').map((p) => p.page_slug).join('\n')).toMatchSnapshot();
+});
+
+test('quick build: every source with pages must have taken exactly its own pages in gbrain sync --all', () => {
+  const sources = [{ id: 'a', pages: 3 }, { id: 'b', pages: 1 }, { id: 'empty', pages: 0 }];
+  const ok = (source_id: string, added: number, over = {}) => ({ source_id, status: 'ok', added, modified: 0, deleted: 0, ...over });
+  const out = (rows: unknown[]) => `some progress line\n${JSON.stringify({ schema_version: 1, sources: rows })}\n`;
+  expect(syncedImports(out([ok('a', 3), ok('b', 1)]), sources)).toEqual({
+    a: { status: 'success', imported: 3, skipped: 0, errors: 0, source_id: 'a', command: 'sync --all' },
+    b: { status: 'success', imported: 1, skipped: 0, errors: 0, source_id: 'b', command: 'sync --all' },
+  });
+  for (const rows of [[ok('a', 3)], [ok('a', 2), ok('b', 1)], [ok('a', 4), ok('b', 1)], [ok('a', 3, { status: 'error' }), ok('b', 1)], [ok('a', 3, { deleted: 1 }), ok('b', 1)], [ok('a', 3, { modified: 1 }), ok('b', 1)]]) {
+    expect(() => syncedImports(out(rows), sources)).toThrow('did not import exactly');
+  }
+  expect(() => syncedImports('gbrain: nothing to do\n', sources)).toThrow('no JSON summary');
+});
+
+test('quick build: refused for the bot-visible brain and with --access, which counted runs use', () => {
+  const o = { corpusDir: '/x', worldPath: '/x', out: '/x', staging: '/x', gbrain: ['gbrain'], split: 'dev' as const, quick: true };
+  expect(() => buildBrain(o as never)).toThrow('--quick builds a company or member brain without --access');
+  expect(() => buildBrain({ ...o, brain: 'member', access: 'rules' } as never)).toThrow('--quick builds a company or member brain without --access');
 });
 
 test('the environment gbrain runs in carries no provider key', () => {

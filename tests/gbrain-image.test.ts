@@ -371,8 +371,8 @@ test('gbrain/Dockerfile keyword-keyless target omits the five unused brains whil
   const requiredKeyless = [
     'brain-dev->/brains/dev',
     'brain-heldout->/brains/heldout',
-    'brain-dev-company->/brains/dev-company',
-    'brain-dev-member->/brains/dev-member',
+    'quick-dev-company->/brains/dev-company',
+    'quick-dev-member->/brains/dev-member',
     'install->/install',
   ];
   const omittedInKeyless = [
@@ -400,9 +400,21 @@ test('gbrain/Dockerfile keyword-keyless target omits the five unused brains whil
   expect(keyless!).toContain('target: "keyword-keyless"');
   expect(keyless!).toContain('EXPOSE 3131');
   expect(keyless!).toContain('ENTRYPOINT ["/opt/sidecar/gbrain/entrypoint.sh"]');
-  expect(keyless!).toContain('chmod -R a+rX /brains /install && mkdir -m 0777 /brain && chmod 0555 /opt/sidecar/gbrain/entrypoint.sh /opt/sidecar/gbrain/export-install.sh');
+  expect(keyless!).toContain('find /brains /install ! -type l ! -perm -a+rX -exec chmod a+rX {} + && mkdir -m 0777 /brain && chmod 0555 /opt/sidecar/gbrain/entrypoint.sh /opt/sidecar/gbrain/export-install.sh');
   for (const m of ['/brains/dev/manifest.json', '/brains/heldout/manifest.json', '/brains/dev-company/manifest.json', '/brains/dev-member/manifest.json', '/install/manifest.json']) {
     expect(keyless!).toContain(`test -s ${m}`);
+  }
+});
+
+test('only the keyword-keyless target takes the quick brains, and the quick stages build the same split, brain, corpus and world as the counted ones', () => {
+  const stages = readFileSync(join(ROOT, 'gbrain', 'Dockerfile'), 'utf8').split(/^(?=FROM )/m);
+  const named = (name: string) => stages.find((s) => new RegExp(`^FROM \\S+ AS ${name}$`, 'm').test(s.split('\n')[0]!))!;
+  for (const s of stages.filter((x) => /quick-dev-/.test(x.replace(/^#.*$/gm, '')))) expect(s.split('\n')[0]).toMatch(/^FROM (quick-builder AS quick-dev-(company|member)|base AS keyword-keyless)$/);
+  const command = (s: string) => s.slice(s.indexOf('RUN w='), s.indexOf('--corpus-commit "$CORPUS_COMMIT"')).replace(' --quick', '').replace('"bun /opt/gbrain/src/cli.ts"', '/opt/gbrain/bin/gbrain');
+  for (const brain of ['company', 'member']) {
+    expect(command(named(`brain-dev-${brain}`))).toContain(`--split dev --brain ${brain}`);
+    expect(command(named(`quick-dev-${brain}`))).toBe(command(named(`brain-dev-${brain}`)));
+    expect(named(`brain-dev-${brain}`)).not.toContain('--quick');
   }
 });
 

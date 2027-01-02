@@ -122,6 +122,10 @@ RUN if [ -n "$DEV_CORPUS_SHA256" ]; then \
     fi \
     && rm -rf /opt/dev-overlay
 
+# The checkout compiled with its own `bun run build` (one file, no bun needed where it runs).
+FROM base AS program
+RUN cd /opt/gbrain && env -i PATH="$PATH" HOME=/tmp bun run build >/dev/null && test -x /opt/gbrain/bin/gbrain
+
 # The brain builder: gbrain plus the corpus, nothing built yet. scripts/build-gbrain-image.sh --embedded runs this stage as a
 # container with /brain bind-mounted and OPENAI_BASE_URL pointing at the metering proxy to build the embedded brains.
 FROM base AS builder
@@ -225,6 +229,28 @@ RUN w=/opt/sidecar/world/seed/world.json && if [ -n "$OWN_WORLD" ]; then w=/opt/
       --corpus /opt/corpus --world "$w" --out /brain --staging /tmp/staging \
       --gbrain "bun /opt/gbrain/src/cli.ts" --commit "$GBRAIN_COMMIT" --corpus-commit "$CORPUS_COMMIT"
 
+# The two company brains of the keyword-keyless target (docs/gbrain-arm.md, "Checking a gbrain commit"): the same pages, sources
+# and grants as brain-dev-company and brain-dev-member, built with the compiled program and build-brain.ts --quick, because one
+# gbrain process after another took most of that image's build. Counted images keep the stages above.
+FROM builder AS quick-builder
+COPY --from=program /opt/gbrain/bin/gbrain /opt/gbrain/bin/gbrain
+
+FROM quick-builder AS quick-dev-company
+ARG GBRAIN_COMMIT
+ARG CORPUS_COMMIT
+ARG OWN_WORLD=
+RUN w=/opt/sidecar/world/seed/world.json && if [ -n "$OWN_WORLD" ]; then w=/opt/sidecar/world/public-world.json; fi && env -i PATH="$PATH" HOME=/tmp bun /opt/sidecar/gbrain/build-brain.ts --split dev --brain company --quick \
+      --corpus /opt/corpus --world "$w" --out /brain --staging /tmp/staging \
+      --gbrain /opt/gbrain/bin/gbrain --commit "$GBRAIN_COMMIT" --corpus-commit "$CORPUS_COMMIT" && chmod -R a+rX /brain
+
+FROM quick-builder AS quick-dev-member
+ARG GBRAIN_COMMIT
+ARG CORPUS_COMMIT
+ARG OWN_WORLD=
+RUN w=/opt/sidecar/world/seed/world.json && if [ -n "$OWN_WORLD" ]; then w=/opt/sidecar/world/public-world.json; fi && env -i PATH="$PATH" HOME=/tmp bun /opt/sidecar/gbrain/build-brain.ts --split dev --brain member --quick \
+      --corpus /opt/corpus --world "$w" --out /brain --staging /tmp/staging \
+      --gbrain /opt/gbrain/bin/gbrain --commit "$GBRAIN_COMMIT" --corpus-commit "$CORPUS_COMMIT" && chmod -R a+rX /brain
+
 # internal-task-a: the install bundle, built from the gbrain checkout and the two bot-visible brains, keyless. internal-task-b: the installer
 # section runs gbrain setup <harness> --instructions-only; for Hermes the build HERMES_HOME is seeded first with Hermes's own
 # SOUL.md at the pinned Hermes commit (harnesses/hermes/pin.json soul_md: what Hermes's first run writes into HERMES_HOME, which
@@ -243,7 +269,7 @@ COPY --from=brain-heldout /brain /brains/heldout
 COPY gbrain/hermes/SOUL.md /opt/sidecar/hermes/SOUL.md
 RUN echo "$HERMES_SOUL_SHA256  /opt/sidecar/hermes/SOUL.md" | sha256sum -c --quiet
 COPY harnesses/claude-code/config/settings.json /opt/sidecar/claude-code/settings.json
-RUN cd /opt/gbrain && env -i PATH="$PATH" HOME=/tmp bun run build >/dev/null && test -x /opt/gbrain/bin/gbrain
+COPY --from=program /opt/gbrain/bin/gbrain /opt/gbrain/bin/gbrain
 RUN mkdir -m 0777 /brain && env -i PATH="$PATH" HOME=/tmp bun /opt/sidecar/gbrain/build-install.ts --out /install \
       --gbrain "bun /opt/gbrain/src/cli.ts" --brains /brains --brain-home /brain --commit "$GBRAIN_COMMIT" --scratch /tmp/install-scratch \
       --hermes-soul /opt/sidecar/hermes/SOUL.md --hermes-commit "$HERMES_COMMIT" \
@@ -282,8 +308,8 @@ LABEL org.opencontainers.image.title="harness-eval gbrain sidecar" \
       harness-eval.target="keyword-keyless"
 COPY --from=brain-dev /brain /brains/dev
 COPY --from=brain-heldout /brain /brains/heldout
-COPY --from=brain-dev-company /brain /brains/dev-company
-COPY --from=brain-dev-member /brain /brains/dev-member
+COPY --from=quick-dev-company /brain /brains/dev-company
+COPY --from=quick-dev-member /brain /brains/dev-member
 COPY --from=install /install /install
 # /brain is the per-trial working copy; the container runs as the calling user, so it must be writable by anyone.
 RUN jq -c '. + {target: "keyword-keyless"}' /opt/sidecar/image.json > /tmp/image.json \
@@ -293,7 +319,7 @@ RUN jq -c '. + {target: "keyword-keyless"}' /opt/sidecar/image.json > /tmp/image
     && test -s /brains/dev-company/manifest.json \
     && test -s /brains/dev-member/manifest.json \
     && test -s /install/manifest.json \
-    && chmod -R a+rX /brains /install && mkdir -m 0777 /brain && chmod 0555 /opt/sidecar/gbrain/entrypoint.sh /opt/sidecar/gbrain/export-install.sh
+    && find /brains /install ! -type l ! -perm -a+rX -exec chmod a+rX {} + && mkdir -m 0777 /brain && chmod 0555 /opt/sidecar/gbrain/entrypoint.sh /opt/sidecar/gbrain/export-install.sh
 EXPOSE 3131
 ENTRYPOINT ["/opt/sidecar/gbrain/entrypoint.sh"]
 

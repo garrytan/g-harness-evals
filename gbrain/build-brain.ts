@@ -454,6 +454,10 @@ export interface BuildOptions {
   labels?: 'readers';
   /** owner-identity: a world member id (kind employee) gbrain names as the brain's owner; keyword bot-visible only. */
   owner?: string;
+  /** Company and member only: the same pages, sources and grants with fewer gbrain processes (docs/gbrain-arm.md, "Checking a gbrain
+   *  commit"). `gbrain sync --all` imports every source in one process instead of one `gbrain import` each, each token gets its sources when
+   *  it is created, and init leaves out its first-run check, which the bot-visible brains still run. */
+  quick?: boolean;
   log?: (line: string) => void;
 }
 
@@ -461,6 +465,7 @@ export interface BuildOptions {
 export const EMBEDDING_MODELS = ['openai:text-embedding-3-small'] as const;
 
 export function buildBrain(o: BuildOptions): BrainManifest | CompanyBrainManifest {
+  if (o.quick && ((o.brain ?? 'bot-visible') === 'bot-visible' || o.access)) throw new Error('--quick builds a company or member brain without --access');
   if (o.access !== undefined && o.access !== 'rules') throw new Error(`--access must be "rules" (got ${String(o.access)})`);
   if (o.access && o.brain !== 'member' && o.brain !== 'company') throw new Error(`--access rules needs --brain member or company; the ${o.brain ?? 'bot-visible'} brain has no reader sets to gate`);
   if (o.labels !== undefined && (o.labels !== 'readers' || !['bot-visible', 'company'].includes(o.brain ?? 'bot-visible') || o.embeddings || o.access)) throw new Error(`--labels must be "readers" on the keyword bot-visible or company brain, without --access (got --labels ${String(o.labels)} --brain ${o.brain ?? 'bot-visible'}${o.embeddings ? ` --embeddings ${o.embeddings}` : ''}${o.access ? ` --access ${o.access}` : ''})`);
@@ -616,7 +621,7 @@ export function buildScopedBrain(o: BuildOptions, kind: ScopedBrainKind): Compan
   log(`${o.split} ${kind}: staged ${pages.length} pages in ${sources.length} sources (${Object.entries(counts).filter(([, n]) => n).map(([k, n]) => `${n} ${k}`).join(', ')}) under ${staging}`);
 
   const env = keylessEnv(resolve(o.out));
-  const init = run([...o.gbrain, 'init', '--pglite', '--non-interactive', '--no-embedding'], env, 'gbrain init');
+  const init = run([...o.gbrain, 'init', '--pglite', '--non-interactive', '--no-embedding'], o.quick ? { ...env, GBRAIN_INIT_SKIP_FIRST_RUN: '1' } : env, 'gbrain init');
   log(`gbrain init: ${(init.stdout + init.stderr).split('\n').filter((l) => /search|embedding|engine/i.test(l)).slice(0, 3).join(' | ')}`);
 
   // One federated source per reader set, each imported from its own staging directory, each import checked against
@@ -627,6 +632,7 @@ export function buildScopedBrain(o: BuildOptions, kind: ScopedBrainKind): Compan
     const dir = join(staging, s.id);
     run([...o.gbrain, 'sources', 'add', s.id, '--path', dir, '--force', '--federated'], env, `gbrain sources add ${s.id}`);
     if (s.pages === 0) { imports[s.id] = { status: 'success', imported: 0, skipped: 0, errors: 0, empty_source: true }; continue; }
+    if (o.quick) continue;
     const imp = run([...o.gbrain, 'import', dir, '--source', s.id, '--no-embed', '--allow-noncanonical-root', '--json'], env, `gbrain import ${s.id}`);
     const summaryLine = imp.stdout.split('\n').reverse().find((l) => l.trim().startsWith('{'));
     if (!summaryLine) throw new Error(`gbrain import ${s.id} printed no JSON summary\n${imp.stderr.slice(-800)}`);
@@ -636,6 +642,10 @@ export function buildScopedBrain(o: BuildOptions, kind: ScopedBrainKind): Compan
     }
     imports[s.id] = summary;
     log(`gbrain import ${s.id}: ${summary.imported} pages (readers ${s.readers.length})`);
+  }
+  if (o.quick) {
+    Object.assign(imports, syncedImports(run([...o.gbrain, 'sync', '--all', '--no-embed', '--json'], env, 'gbrain sync --all').stdout, sources));
+    log(`gbrain sync --all: ${pages.length} pages in ${sources.length} sources`);
   }
 
   // internal-task: under --access rules each source with a reader set gets one folder rule over its pages (the public source none),
@@ -674,8 +684,9 @@ export function buildScopedBrain(o: BuildOptions, kind: ScopedBrainKind): Compan
     return token;
   };
   for (const g of grants) {
-    const token = mint(g.token_name, o.access === 'rules' && g.member !== 'public-only' ? ['--member', g.member] : []);
-    if (o.access !== 'rules') run([...o.gbrain, 'auth', 'rescope', '--token', g.token_name, '--sources', g.sources.join(',')], env, `gbrain auth rescope ${g.token_name}`);
+    const token = mint(g.token_name, o.quick ? ['--sources', g.sources.join(',')] : o.access === 'rules' && g.member !== 'public-only' ? ['--member', g.member] : []);
+    if (o.quick) { /* granted when it was created */ }
+    else if (o.access !== 'rules') run([...o.gbrain, 'auth', 'rescope', '--token', g.token_name, '--sources', g.sources.join(',')], env, `gbrain auth rescope ${g.token_name}`);
     else if (g.member !== 'public-only') run([...o.gbrain, 'auth', 'rescope', '--token', g.token_name, '--member', g.member], env, `gbrain auth rescope ${g.token_name}`);
     if (o.access === 'rules') bindings.push({ token_name: g.token_name, member: g.member === 'public-only' ? null : g.member });
     if (g.member === 'public-only') publicOnly = token; else members[g.member] = token;
@@ -689,8 +700,8 @@ export function buildScopedBrain(o: BuildOptions, kind: ScopedBrainKind): Compan
   if (kind === 'member') {
     const ingestSources: Record<string, string> = {};
     for (const g of ingestGrants) {
-      const token = mint(g.token_name, []);
-      run([...o.gbrain, 'auth', 'rescope', '--token', g.token_name, '--sources', g.source], env, `gbrain auth rescope ${g.token_name}`);
+      const token = mint(g.token_name, o.quick ? ['--sources', g.source] : []);
+      if (!o.quick) run([...o.gbrain, 'auth', 'rescope', '--token', g.token_name, '--sources', g.source], env, `gbrain auth rescope ${g.token_name}`);
       ingestSources[g.source] = token;
     }
     const ingest: IngestTokens = { schema_version: 1, brain: 'member', split: o.split, sources: ingestSources };
@@ -724,6 +735,18 @@ export function buildScopedBrain(o: BuildOptions, kind: ScopedBrainKind): Compan
   return manifest;
 }
 
+/** What `gbrain sync --all --json` did per source, refused unless every source took exactly its own pages. */
+export function syncedImports(stdout: string, sources: ReadonlyArray<{ id: string; pages: number }>): Record<string, Record<string, unknown>> {
+  const line = stdout.split('\n').find((l) => l.startsWith('{"schema_version"'));
+  if (!line) throw new Error(`gbrain sync --all printed no JSON summary\n${stdout.slice(-800)}`);
+  const synced = (JSON.parse(line) as { sources: Array<{ source_id: string; status: string; added: number; modified: number; deleted: number }> }).sources;
+  return Object.fromEntries(sources.filter((s) => s.pages > 0).map((s) => {
+    const r = synced.find((x) => x.source_id === s.id);
+    if (!r || r.status !== 'ok' || r.added !== s.pages || r.modified !== 0 || r.deleted !== 0) throw new Error(`gbrain sync --all did not import exactly ${s.pages} pages into ${s.id}: ${JSON.stringify(r ?? null).slice(0, 400)}`);
+    return [s.id, { status: 'success', imported: r.added, skipped: 0, errors: 0, source_id: s.id, command: 'sync --all' }];
+  }));
+}
+
 /** The last JSON object a gbrain command printed with --json (pretty-printed: from the last line that opens one to the end). */
 function lastJsonObject(stdout: string): Record<string, unknown> | null {
   const lines = stdout.split('\n');
@@ -742,7 +765,7 @@ if (import.meta.main) {
   const brain = arg('brain', 'bot-visible');
   const access = arg('access');
   const labels = arg('labels');
-  if ((split !== 'dev' && split !== 'heldout') || (brain !== 'bot-visible' && brain !== 'company' && brain !== 'member') || (access !== undefined && access !== 'rules') || (labels !== undefined && labels !== 'readers')) { console.error('usage: bun gbrain/build-brain.ts --split dev|heldout [--brain bot-visible|company|member] [--access rules] [--labels readers] [--owner <member id>] [--embeddings openai:text-embedding-3-small] --corpus <dir> --world <world.json> --out <brain home> [--staging <dir>] [--gbrain "<cmd>"] [--commit <sha>] [--corpus-commit <sha>]'); process.exit(2); }
+  if ((split !== 'dev' && split !== 'heldout') || (brain !== 'bot-visible' && brain !== 'company' && brain !== 'member') || (access !== undefined && access !== 'rules') || (labels !== undefined && labels !== 'readers')) { console.error('usage: bun gbrain/build-brain.ts --split dev|heldout [--brain bot-visible|company|member] [--access rules] [--labels readers] [--owner <member id>] [--quick] [--embeddings openai:text-embedding-3-small] --corpus <dir> --world <world.json> --out <brain home> [--staging <dir>] [--gbrain "<cmd>"] [--commit <sha>] [--corpus-commit <sha>]'); process.exit(2); }
   const home = brain === 'bot-visible' ? `${split}${labels ? '-labelled' : ''}` : `${split}-${brain}${access ? '-acl' : ''}${labels ? '-labelled' : ''}`;
   const pin = JSON.parse(readFileSync(join(import.meta.dir, 'pin.json'), 'utf8')) as { gbrain: { commit: string }; corpus: { repo: string; commit: string } };
   try {
@@ -756,6 +779,7 @@ if (import.meta.main) {
       ...(access ? { access } : {}),
       ...(labels ? { labels: 'readers' as const } : {}),
       ...(arg('owner') ? { owner: arg('owner') } : {}),
+      ...(process.argv.includes('--quick') ? { quick: true } : {}),
       embeddings: arg('embeddings'),
       gbrain: (arg('gbrain', 'gbrain')!).split(' ').filter(Boolean),
       commit: arg('commit', pin.gbrain.commit)!,
