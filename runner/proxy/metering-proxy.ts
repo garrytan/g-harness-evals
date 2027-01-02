@@ -148,7 +148,7 @@
  * Code reads its model catalog from `GET /muse-code/models` at the root of its base URL's origin, outside any slot; the
  * proxy answers that itself with MUSE_CODE_CATALOG, never forwarded or metered. OpenRouter's Responses bodies name no
  * served provider in its docs, so on that route `served_elsewhere` is set only when a body names a provider other than
- * the pinned one.
+ * the pinned one. In an answer, a connected tool's name is joined with its server's (runner/proxy/muse-tool-names.ts).
  *
  * Google via OpenRouter (internal-task), Gemini CLI's named fallback (vm-run.sh --gemini-cli-route openrouter-fallback, never the
  * default): with `--google-via openrouter` the google route keeps its Gemini API face, but each
@@ -189,6 +189,7 @@ import { effortFields } from './effort.ts';
 import { hostedWebTools, unpricedWebTools, webToolAllowance, webToolUse } from './hosted-tools.ts';
 import { finishReason, safetyStop } from './stops.ts';
 import { countTokensEstimate, fromChat, GeminiStream, geminiError, SignatureStore, toChat, TranslationRefused, VIA_OPENROUTER } from './gemini-openrouter.ts';
+import { museToolNameEvents, museToolNames } from './muse-tool-names.ts';
 import { BodyCapture, CAPTURE_FILE, DEFAULT_CAPTURE_MAX_BYTES } from './capture.ts';
 import { canonicalLookup, priceOnDate } from '../pricing/model-pricing.ts';
 
@@ -255,7 +256,8 @@ const OPENROUTER_PINS: Record<string, OpenRouterPin> = { ...OPENROUTER_MODELS, .
  *  Muse models it runs on here, by OpenRouter's id, which is the id it then sends. */
 export const MUSE_CODE_CATALOG = { data: [{ id: 'meta/muse-wonder' }, { id: 'meta/muse-spark-1.3' }] };
 /** The models forwarded on OpenRouter's Responses route: Muse Code's, and Grok Build's for a connect trial. */
-const OPENROUTER_RESPONSES_MODELS = new Set([...MUSE_CODE_CATALOG.data.map((d) => d.id), 'x-ai/grok-4.7']);
+const MUSE_CODE_MODELS = new Set(MUSE_CODE_CATALOG.data.map((d) => d.id));
+const OPENROUTER_RESPONSES_MODELS = new Set([...MUSE_CODE_MODELS, 'x-ai/grok-4.7']);
 /**
  * The output cap of a Gemini model on OpenRouter, below the run's cap: Google's standard output limit of 65,536 tokens
  * (ai.google.dev/gemini-api/docs/models), which Google AI Studio's endpoint lists too. Vertex's global endpoint lists more for Gemini 4, its long-decode mode;
@@ -1514,6 +1516,7 @@ export class MeteringProxy {
     catch (e) { return failed((e as Error).message); }
     const out = new Headers(res.headers);
     for (const h of ['content-encoding', 'content-length', 'transfer-encoding']) out.delete(h);
+    const museNames = res.ok && upProv === 'openrouter' && route === '/v1/responses' && MUSE_CODE_MODELS.has(upModel ?? '');
     const streamAnswer = (res.headers.get('content-type') ?? '').includes('event-stream') && !!res.body;
     const answerFacts = (text: string) => ({ ...(p.requestFacts && res.ok ? answerModel(prov, text) : {}), ...responseFacts(upProv, upModel, text, streamAnswer, res.ok, upRoute), ...(res.ok ? {} : errorFacts(res.headers.get('retry-after'), text, [realKey, binding?.token])) });
     if (streamAnswer) {
@@ -1522,7 +1525,7 @@ export class MeteringProxy {
       try {
         const [upstreamClient, meter] = res.body!.tee();
         meterBranch = meter;
-        client = translated && res.ok ? geminiEvents(upstreamClient, new GeminiStream(model ?? '', translated.includeThoughts, this.signatures)) : upstreamClient;
+        client = translated && res.ok ? geminiEvents(upstreamClient, new GeminiStream(model ?? '', translated.includeThoughts, this.signatures)) : museNames ? museToolNameEvents(upstreamClient) : upstreamClient;
         this.observe(key, res.status);
       } catch (e) {
         return failed(`stream setup failed: ${(e as Error).message}`);
@@ -1588,7 +1591,7 @@ export class MeteringProxy {
         ...answerFacts(text),
         ...(unbilled?.zero_usage_settled ? { zero_usage_settled: unbilled.zero_usage_settled } : {}),
       });
-      if (!translated) return new Response(text, { status: res.status, headers: out });
+      if (!translated) return new Response(museNames ? museToolNames(text) : text, { status: res.status, headers: out });
       out.set('content-type', 'application/json');
       const answer = res.ok && parsedBody ? fromChat(parsedBody as Record<string, any>, model ?? '', translated.includeThoughts, this.signatures) : geminiError(res.ok ? 502 : res.status, text);
       return new Response(JSON.stringify(answer), { status: res.ok && !parsedBody ? 502 : res.status, headers: out });

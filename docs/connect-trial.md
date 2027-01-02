@@ -43,7 +43,7 @@ bun scripts/connect/run.ts --product <folder> --source <the product's checkout> 
 
 `--harness claude-code,codex,openclaw,muse-code,grok-build` picks assistants. `--image dev` uses the repository's pinned versions in place of the newest ones. `--place server` is a computer without a browser. Results are in `<out>/result.json`; the recorder's log is `connect-server.ndjson` in the trial's folder. Exit 0 means every trial passed, 1 that one failed, 3 that one could not be judged.
 
-Muse Code and Grok Build normally sign in with a person's own subscription. Here they run on the same models through OpenRouter, so the trial says nothing about that sign-in.
+Muse Code and Grok Build normally sign in with a person's own subscription. Here they run on the same models through OpenRouter, so the trial says nothing about that sign-in. OpenRouter also returns a connected tool's name in a form Muse Code refuses, so the proxy puts it in the form Muse Code accepts.
 
 ## Add a product
 

@@ -122,6 +122,54 @@ describe('the proxy\'s OpenRouter route for Muse Code', () => {
 });
 
 const MUSE = process.env.HE_TEST_MUSE_BIN ?? '';
+describe('a connected tool\'s name on the way back to Muse Code', () => {
+  const call = (name: string, namespace: string) => ({ type: 'function_call', id: 'fc_' + name, call_id: 'call_' + name, name, namespace, arguments: '{"action":"list"}', status: 'completed' });
+  const output = [call('trip', 'mcp__harbor'), call('bash', 'muse')];
+  const answer = (model: string) => ({ id: 'gen-1', object: 'response', status: 'completed', model, output, usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120, cost: 0.0001 } });
+  const events = (model: string) => [
+    ...output.flatMap((item) => [{ type: 'response.output_item.added', item: { ...item, arguments: '' } }, { type: 'response.function_call_arguments.done', item_id: item.id, name: item.name, arguments: item.arguments }, { type: 'response.output_item.done', item }]),
+    { type: 'response.completed', response: answer(model) },
+  ].map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+  const fake = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
+    const body = await req.json() as Json;
+    if (!body.stream) return Response.json(answer(body.model));
+    const bytes = new TextEncoder().encode(events(body.model));
+    return new Response(new ReadableStream({ async start(c) {
+      for (let i = 0; i < bytes.length; i += 37) { c.enqueue(bytes.slice(i, i + 37)); await Bun.sleep(0); }
+      c.close();
+    } }), { headers: { 'content-type': 'text/event-stream' } });
+  } });
+  const dir = fresh('names');
+  const usageLog = join(dir, 'usage.ndjson');
+  const lease = BudgetRun.openLease({ runId: 'muse-names', leaseUsd: 100, ledgerPath: join(dir, 'lease.sqlite') });
+  const proxy = new MeteringProxy({ upstream: { openrouter: 'http://127.0.0.1:' + fake.port + '/openrouter' },
+    policy: { lease, env: { OPENROUTER_API_KEY: 'placeholder-openrouter' }, usageLog, maxOutputTokens: 128_000, refuseHostedTools: true } });
+  proxy.start();
+  proxy.bind('t', 'trial-token:t', TOKEN, [MODEL, 'openrouter:x-ai/grok-4.7']);
+  afterAll(() => { proxy.stop(); fake.stop(true); });
+  const ask = async (model: string, stream: boolean) => (await fetch('http://127.0.0.1:' + proxy.port + '/t/openrouter/v1/responses', { method: 'POST',
+    headers: { authorization: 'Bearer ' + TOKEN, 'content-type': 'application/json' }, body: JSON.stringify({ model, stream, store: false, input: 'hi' }) })).text();
+  const named = (items: Json[]) => items.map((i) => i.name);
+
+  test('a streamed call names the connected tool the way Muse Code runs it; its own tools stay as they came', async () => {
+    const got = (await ask('meta/muse-wonder', true)).split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)) as Json);
+    for (const type of ['response.output_item.added', 'response.output_item.done']) expect(named(got.filter((e) => e.type === type).map((e) => e.item))).toEqual(['mcp__harbor.trip', 'bash']);
+    expect(named(got.find((e) => e.type === 'response.completed')!.response.output)).toEqual(['mcp__harbor.trip', 'bash']);
+    expect(named(got.filter((e) => e.type === 'response.function_call_arguments.done'))).toEqual(['mcp__harbor.trip', 'bash']);
+    expect(got).toHaveLength(7);
+  });
+
+  test('a whole answer gets the same names, and both are metered', async () => {
+    expect(named((JSON.parse(await ask('meta/muse-wonder', false)) as Json).output)).toEqual(['mcp__harbor.trip', 'bash']);
+    const lines = readFileSync(usageLog, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as UsageLine);
+    expect(lines.map((l) => [l.outcome, l.openrouter_cost_usd])).toEqual([['forwarded', 0.0001], ['forwarded', 0.0001]]);
+  });
+
+  test('another model on the same route gets its answer byte for byte', async () => {
+    expect(await ask('x-ai/grok-4.7', true)).toBe(events('x-ai/grok-4.7'));
+  });
+});
+
 const musePinSha = String((pin.harnesses['muse-code'] as { binary_sha256: string }).binary_sha256);
 const museShaMatches = !!MUSE && existsSync(MUSE) && createHash('sha256').update(readFileSync(MUSE)).digest('hex') === musePinSha;
 const netns = !!Bun.which('unshare') && !!(Bun.which('ip') ?? (existsSync('/usr/sbin/ip') ? '/usr/sbin/ip' : null));

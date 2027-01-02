@@ -1,0 +1,1 @@
+- Muse Code can use a connected product's tools in the connect trial. Run through OpenRouter, it refused every call to them, because OpenRouter returns such a tool's name in two parts and Muse Code only accepts them joined; the proxy now joins them.
