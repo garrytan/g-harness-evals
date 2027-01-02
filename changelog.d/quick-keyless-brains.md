@@ -1,0 +1,1 @@
+- The keyless check of a gbrain commit (`scripts/gbrain-check.ts`) is faster: its image builds the company and member brains with far fewer gbrain processes, and its probes, view exports and five trials run side by side. It asserts the same things. Images for counted runs are built as before.

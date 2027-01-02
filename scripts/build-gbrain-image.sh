@@ -4,7 +4,7 @@
 #
 #   scripts/build-gbrain-image.sh [--gbrain <full sha or branch>] [--tag <image tag>] [--out <dir>]
 #                                 [--target keyword|keyword-keyless|embedded] [--embedded] [--dry-run] [--no-cache]
-#                                 [--sealed-root <dir>] [--world <tasks/multiuser/<set>/world/world.json>]
+#                                 [--sealed-root <dir>] [--world <tasks/multiuser/<set>/world/world.json>] [--gbrain-git <git dir>]
 #
 # Default: the keyword target (gbrain at the pin in gbrain/pin.json, all keyword brains, the install bundle) tagged
 # harness-eval/gbrain:dev, no key anywhere. --target keyword-keyless builds only the four brains and /install that
@@ -48,6 +48,9 @@
 # (OWNER_MEMBER, gbrain/build-brain.ts --owner) and the sidecar binds each trial token to it.
 # --dry-run prints the paths and digests, never file contents. The image is never pushed: an image built with --sealed-root
 # holds the plaintext heldout corpus and stays on the machine that built it.
+#
+# --gbrain-git <git dir> (the keyword-keyless target only, with --gbrain as a full sha) takes the commit from that clone's Git
+# directory instead of fetching it from GitHub inside the build, so a caller can fetch it while something else runs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$(pwd)
@@ -63,6 +66,8 @@ nocache=
 sealed_root=
 sealed_args=()
 sealed_owner_args=()
+gbrain_git=
+git_args=()
 world_file=
 world_args=()
 model=$(jq -r '.embeddings.model' gbrain/pin.json)
@@ -71,6 +76,7 @@ hermes_args=(--build-arg "HERMES_COMMIT=$(jq -r '.commit' harnesses/hermes/pin.j
 while [ $# -gt 0 ]; do
   case "$1" in
     --gbrain) gbrain="$2"; shift 2 ;;
+    --gbrain-git) gbrain_git="$2"; shift 2 ;;
     --tag) tag="$2"; tag_set=1; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     --target) [ $# -ge 2 ] || { echo "build-gbrain-image: --target requires a value (keyword, keyword-keyless or embedded)" >&2; exit 2; }; target="$2"; target_set=1; shift 2 ;;
@@ -108,6 +114,10 @@ if [ "$build_target" = keyword-keyless ]; then
     echo "build-gbrain-image: --target keyword-keyless cannot use tag harness-eval/gbrain:dev (reserved for the full keyword image); omit --tag for harness-eval/gbrain:dev-keyless or pass another --tag" >&2
     exit 2
   fi
+fi
+if [ -n "$gbrain_git" ]; then
+  [ "$build_target" = keyword-keyless ] && [[ "$gbrain" =~ ^[0-9a-f]{40}$ ]] && [ "$(git --git-dir="$gbrain_git" cat-file -t "$gbrain" 2>/dev/null)" = commit ] || { echo "build-gbrain-image: --gbrain-git needs --target keyword-keyless, --gbrain as a full sha and a Git directory that holds that commit" >&2; exit 2; }
+  git_args=(--build-context "gbrain-git=$gbrain_git")
 fi
 [ -z "$world_file" ] || [ -z "$sealed_root" ] || { echo "build-gbrain-image: --world does not work with --sealed-root: a set's own world is a public dev world" >&2; exit 2; }
 if [ -n "$sealed_root" ]; then
@@ -203,7 +213,7 @@ plan() {
   [ -z "$world_file" ] || echo "set world:         $world_rel (world_sha256 $world_sha, dev_corpus_sha256 $world_corpus_sha)"
   [ -z "${owner_member:-}" ] || echo "brain owner:       $owner_member (from $(dirname "$world_rel")/people.json)"
   [ -z "${heldout_owner:-}" ] || echo "heldout owner:     the member $sealed_root/world/people.json names (sha256 ${people_sha:0:12}; sealed text, not printed)"
-  echo "keyword build:     docker build $nocache --build-arg GBRAIN_COMMIT=$gbrain ${hermes_args[*]}${sealed_root:+ ${sealed_args[*]}}${world_file:+ ${world_args[*]}} --target $build_target -t $tag -f gbrain/Dockerfile ."
+  echo "keyword build:     docker build $nocache --build-arg GBRAIN_COMMIT=$gbrain ${hermes_args[*]}${git_args[*]:+ ${git_args[*]}}${sealed_root:+ ${sealed_args[*]}}${world_file:+ ${world_args[*]}} --target $build_target -t $tag -f gbrain/Dockerfile ."
   if [ "$embedded" = 1 ]; then
     echo "embedded build:    docker build --build-arg GBRAIN_COMMIT=$gbrain --target builder -t $tag-builder -f gbrain/Dockerfile ."
     echo "                   metering proxy on <docker bridge gateway>:<port> with the gbrain-image slot bound, ledger $out/ledger.sqlite, lease \$1, run id gbrain-image-embed-<ts>, allow-models $model"
@@ -224,7 +234,7 @@ command -v bun >/dev/null || { echo "HE-GBRAIN-007 bun is not installed" >&2; ex
 : > "$log"
 
 echo "[build-gbrain-image] $build_target target: gbrain $gbrain -> $tag (log $log)${sealed_root:+, sealed root $sealed_root}"
-docker build $nocache --build-arg "GBRAIN_COMMIT=$gbrain" "${hermes_args[@]}" ${sealed_args[@]+"${sealed_args[@]}"} ${sealed_owner_args[@]+"${sealed_owner_args[@]}"} ${world_args[@]+"${world_args[@]}"} --target "$build_target" -t "$tag" -f gbrain/Dockerfile . >> "$log" 2>&1 || fail "docker build of the $build_target target failed"
+docker build $nocache --build-arg "GBRAIN_COMMIT=$gbrain" "${hermes_args[@]}" ${git_args[@]+"${git_args[@]}"} ${sealed_args[@]+"${sealed_args[@]}"} ${sealed_owner_args[@]+"${sealed_owner_args[@]}"} ${world_args[@]+"${world_args[@]}"} --target "$build_target" -t "$tag" -f gbrain/Dockerfile . >> "$log" 2>&1 || fail "docker build of the $build_target target failed"
 docker run --rm --entrypoint cat "$tag" /opt/sidecar/image.json > "$out/image.json"
 if [ -n "$world_file" ]; then
   got_world=$(jq -r '.world_sha256 // empty' "$out/image.json"); got_corpus=$(jq -r '.dev_corpus_sha256 // empty' "$out/image.json")

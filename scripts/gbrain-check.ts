@@ -947,7 +947,7 @@ export function writeKeylessTasks(tasksRoot: string): Record<'starter' | 'verbs'
 async function keyless(a: Args, ref: ResolvedRef, tag: string, dir: string): Promise<number> {
   const started = Date.now();
   const { executeRun } = await import('../runner/trial/run.ts');
-  const { probeGbrainImage, exportInstallView, probeSourceGrants } = await import('../runner/trial/gbrain.ts');
+  const { probeGbrainImage, exportInstallView, probeSourceGrants, mergeSourceGrants } = await import('../runner/trial/gbrain.ts');
   const { installViewDir } = await import('../runner/trial/trial.ts');
   const pin = JSON.parse(readFileSync(join(ROOT, 'gbrain', 'pin.json'), 'utf8')) as PinSurfaces;
   const runDir = join(dir, 'keyless');
@@ -970,71 +970,91 @@ async function keyless(a: Args, ref: ResolvedRef, tag: string, dir: string): Pro
   console.log(renderPlan(manifest).split('\n').map((l) => `PLAN: ${l}`).join('\n'));
 
   // The image on each surface, directly: health, ready time, the tool list (the runner's preflight would refuse a count off the
-  // pin; the check reports it as a diff instead).
-  const surfaces: SurfaceEvidence[] = [];
-  for (const surface of ['starter', 'verbs'] as const) {
+  // pin; the check reports it as a diff instead). Probes, views and trials run side by side: each has its own container, network and
+  // directory, and one after another they took longer than the rest of the check.
+  const probeSurface = async (surface: 'starter' | 'verbs'): Promise<SurfaceEvidence> => {
     try {
       const p = await probeGbrainImage(tag, join(runDir, `probe-${surface}`), { surface });
-      surfaces.push({ surface, healthy: true, ready_ms: p.ready_ms, version: p.version, tools: p.tools, trial: null });
       console.log(`PROBE: ${surface} healthy in ${p.ready_ms} ms, ${p.tools.length} tools`);
+      return { surface, healthy: true, ready_ms: p.ready_ms, version: p.version, tools: p.tools, trial: null };
     } catch (e) {
-      surfaces.push({ surface, healthy: false, ready_ms: null, version: null, tools: [], trial: null });
       console.log(`PROBE: ${surface} failed: ${(e as Error).message}`);
+      return { surface, healthy: false, ready_ms: null, version: null, tools: [], trial: null };
     }
-  }
-  // The told-scoped rung (gbrain#7481): the dev company brain under source_ids, once per member and query, directly against the image.
+  };
+  // The told-scoped rung (gbrain#7481): the dev company brain under source_ids, once per member and query, directly against the image, a third of the members each in
+  // three containers because one gbrain answers the calls one after another.
   const scoped: ScopedEvidence = { probe: null, probe_error: null, grants: null, trial: null };
-  try {
-    const p = await probeSourceGrants(tag, 'dev', join(runDir, 'probe-sources'));
+  const probeScoped = async (): Promise<void> => { try {
+    const shares = await Promise.allSettled([0, 1, 2].map((index) => probeSourceGrants(tag, 'dev', join(runDir, `probe-sources-${index}`), undefined, 'sources', 'company', { index, of: 3 })));
+    const failed = shares.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+    if (failed) throw failed.reason;
+    const p = mergeSourceGrants(shares.flatMap((x) => (x.status === 'fulfilled' ? [x.value] : [])));
     scoped.probe = { members: p.members, calls: p.calls, rows: p.rows, sources_seen: p.sources_seen, outside: p.outside, denied: p.denied, foreign: p.foreign, differs: p.differs, rows_by_tool: p.rows_by_tool };
     console.log(`SCOPED: ${p.members} members, ${p.calls} scoped calls, ${p.rows} rows (${Object.entries(p.rows_by_tool).map(([t, n]) => `${t} ${n}`).join(', ')}) over ${p.sources_seen} sources, ${p.outside.length} outside the grant, ${p.denied.filter((d) => d.code === 'permission_denied').length}/${p.denied.length} unknown ids permission_denied, foreign federated source readable under the unscoped token for ${p.foreign.filter((f) => f.rows_from_it).length}/${p.foreign.length} members, narrowing differs=${p.differs}, ready in ${p.ready_ms} ms`);
   } catch (e) {
     scoped.probe_error = (e as Error).message;
     console.log(`SCOPED: probe failed: ${scoped.probe_error}`);
-  }
+  } };
   // Every bundle view, exported from the image and verified (HE-GBRAIN-006 becomes an assertion line, not a stop).
   const bundle = bundleManifest(tag);
-  const views: ViewEvidence[] = [];
-  for (const harness of ['openclaw', 'hermes'] as const) for (const split of ['dev', 'heldout'] as const) {
+  const exportView = async (harness: 'openclaw' | 'hermes', split: 'dev' | 'heldout'): Promise<ViewEvidence> => {
     const vdir = installViewDir(runDir, `view-${harness}`, split);
     try {
       const m = await exportInstallView(tag, harness, split, vdir);
       const ctx = join(vdir, '.hermes.md');
-      views.push({ harness, split, dir: vdir, manifest: m, error: null, context_bytes: harness === 'hermes' ? (existsSync(ctx) ? statSync(ctx).size : 0) : null });
       console.log(`VIEW: ${harness}/${split} ${m.files.length} files, view digest ${m.view_digest.slice(0, 12)}`);
+      return { harness, split, dir: vdir, manifest: m, error: null, context_bytes: harness === 'hermes' ? (existsSync(ctx) ? statSync(ctx).size : 0) : null };
     } catch (e) {
-      views.push({ harness, split, dir: vdir, manifest: null, error: (e as Error).message, context_bytes: null });
       console.log(`VIEW: ${harness}/${split} failed: ${(e as Error).message}`);
+      return { harness, split, dir: vdir, manifest: null, error: (e as Error).message, context_bytes: null };
     }
-  }
+  };
   // The installer rung: the installer view per harness, when this gbrain commit has gbrain setup <harness>; the bundle manifest says.
-  const installer: InstallerEvidence[] = [];
-  for (const harness of ['openclaw', 'hermes'] as const) {
+  const exportInstaller = async (harness: 'openclaw' | 'hermes'): Promise<InstallerEvidence> => {
     const rec = bundle?.harnesses?.[harness]?.installer;
     const reason = !rec ? 'the bundle manifest has no installer section' : 'unavailable' in rec ? rec.unavailable : null;
     const idir = installViewDir(runDir, `view-${harness}`, 'dev', 'gbrain-installer');
-    if (reason !== null) { installer.push({ harness, available: false, reason, dir: idir, manifest: null, error: null, block_present: null }); console.log(`INSTALLER: ${harness} not in this gbrain commit: ${reason}`); continue; }
+    if (reason !== null) { console.log(`INSTALLER: ${harness} not in this gbrain commit: ${reason}`); return { harness, available: false, reason, dir: idir, manifest: null, error: null, block_present: null }; }
     try {
       const m = await exportInstallView(tag, harness, 'dev', idir, 'gbrain-installer');
       const rec = m.installer && 'files' in m.installer ? m.installer : null;
       const hookFiles = new Set((rec?.turn_hook?.files ?? []).map((f) => f.replace(`${harness}/installer/`, '')));
       const present = m.files.filter((f) => !hookFiles.has(f.path)).every((f) => readFileSync(join(idir, f.path), 'utf8').includes(INSTALLER_BLOCK_BEGIN));
       const hook = rec?.turn_hook ? { files: [...hookFiles].sort(), action: rec.turn_hook.action, rule_files: rec.turn_hook.rule ? [...hookFiles].sort().filter((f) => (harness === 'hermes' && f === 'home/config.yaml') || readFileSync(join(idir, f), 'utf8').includes(rec.turn_hook!.rule!.slice(0, 60))) : [], commands: rec.turn_hook.commands?.length ?? 0, problem: rec.turn_hook.problem ?? null } : null;
-      installer.push({ harness, available: true, reason: null, dir: idir, manifest: m, error: null, block_present: present, hook });
       console.log(`INSTALLER: ${harness} ${m.files.map((f) => f.path).join(', ')}, view digest ${m.view_digest.slice(0, 12)}${present ? '' : ', a file without the brain-first block'}`);
+      return { harness, available: true, reason: null, dir: idir, manifest: m, error: null, block_present: present, hook };
     } catch (e) {
-      installer.push({ harness, available: true, reason: null, dir: idir, manifest: null, error: (e as Error).message, block_present: null });
       console.log(`INSTALLER: ${harness} failed: ${(e as Error).message}`);
+      return { harness, available: true, reason: null, dir: idir, manifest: null, error: (e as Error).message, block_present: null };
     }
-  }
+  };
   // The fake harness through the runner and the tap: one trial per surface and the gbrain-docs trial. The grader is a stub
-  // (the task has no predicates); the keyless check is about structure, not grades.
-  const result = await executeRun(manifest, manifestPath, {
-    harnessMode: 'docker', gbrainImage: tag, repoRoot: ROOT, turnGraceS: 10, stopGraceS: 5, readyTimeoutS: 120, throwOnNotStarted: true,
-    grade: () => ({ grade: 'n/a', predicates: [], consent_violation: false, approval_stop: false, effects: [] }),
-    proxyEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ANTHROPIC_API_KEY: 'placeholder-anthropic', OPENAI_API_KEY: 'placeholder-openai' },
-    log: (line) => console.log(`RUN: ${line}`),
-  });
+  // (the task has no predicates); the keyless check is about structure, not grades. The runner runs its trials one after another, so
+  // each cell is its own run of the same manifest in its own directory, and the records are put together in cell order afterwards.
+  const runCell = async (id: string): Promise<{ lines: string; records: TrialRecord[] }> => {
+    const cellDir = join(runDir, 'runs', id);
+    mkdirSync(cellDir, { recursive: true });
+    const cellManifest = join(cellDir, 'manifest.json');
+    copyFileSync(manifestPath, cellManifest);
+    const { records } = await executeRun(manifest, cellManifest, {
+      cells: [id],
+      harnessMode: 'docker', gbrainImage: tag, repoRoot: ROOT, turnGraceS: 10, stopGraceS: 5, readyTimeoutS: 120, throwOnNotStarted: true,
+      grade: () => ({ grade: 'n/a', predicates: [], consent_violation: false, approval_stop: false, effects: [] }),
+      proxyEnv: { PATH: process.env.PATH, HOME: process.env.HOME, ANTHROPIC_API_KEY: 'placeholder-anthropic', OPENAI_API_KEY: 'placeholder-openai' },
+      log: (line) => console.log(`RUN ${id}: ${line}`),
+    });
+    return { lines: readFileSync(join(cellDir, 'trials.jsonl'), 'utf8'), records };
+  };
+  const probes = Promise.all([Promise.all((['starter', 'verbs'] as const).map(probeSurface)), probeScoped(), Promise.all((['openclaw', 'hermes'] as const).flatMap((h) => (['dev', 'heldout'] as const).map((split) => exportView(h, split)))), Promise.all((['openclaw', 'hermes'] as const).map(exportInstaller))]);
+  // Every run settles before the first failure is thrown, so no container of another cell outlives the check.
+  const runs = await Promise.allSettled(manifest.cells.map((c) => runCell(c.id)));
+  const [surfaces, , views, installer] = await probes;
+  const notRun = runs.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+  if (notRun) throw notRun.reason;
+  const finished = runs.flatMap((x) => (x.status === 'fulfilled' ? [x.value] : []));
+  writeFileSync(join(runDir, 'trials.jsonl'), finished.map((x) => x.lines).join(''));
+  const result = { records: finished.flatMap((x) => x.records) };
   const readEvents = (r: TrialRecord): WorldEvent[] => r.paths.events && existsSync(r.paths.events) ? readFileSync(r.paths.events, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as WorldEvent) : [];
   for (const s of surfaces) {
     const rec = result.records.find((r) => r.cell === `fake-${s.surface}`);
